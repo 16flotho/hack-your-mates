@@ -24,6 +24,8 @@ def _new_password_hash(password):
 
 
 def _password_matches(password, encoded):
+    if not isinstance(password, str):
+        return False
     try:
         algorithm, salt_hex, digest_hex = encoded.split("$", 2)
         if algorithm != "pbkdf2_sha256":
@@ -53,7 +55,6 @@ class Group:
 class Participant:
     id: int
     name: str
-    email: str
     consented_to_receive: bool
 
 
@@ -89,7 +90,6 @@ class ExerciseRecipient:
     id: int
     account_id: int
     name: str
-    email: str
     delivery_status: str
     delivery_error: str | None
     outcome: str
@@ -271,15 +271,58 @@ class HackYourMates:
             if group is None:
                 raise NotFound("Group not found.")
             rows = connection.execute(
-                "SELECT a.id, a.display_name, a.email, m.consented_at FROM memberships m "
+                "SELECT a.id, a.display_name, m.consented_at FROM memberships m "
                 "JOIN accounts a ON a.id = m.account_id WHERE m.group_id = ? ORDER BY a.display_name COLLATE NOCASE",
                 (group_id,),
             ).fetchall()
         members = tuple(
-            Participant(row["id"], row["display_name"], row["email"], row["consented_at"] is not None)
+            Participant(row["id"], row["display_name"], row["consented_at"] is not None)
             for row in rows
         )
         return GroupDetails(group["id"], group["name"], group["description"], group["invite_code"], members)
+
+    def groups_for(self, account_id):
+        with self.database.connection() as connection:
+            rows = connection.execute(
+                "SELECT g.id, g.name, g.description, g.invite_code FROM groups g "
+                "JOIN memberships m ON m.group_id = g.id WHERE m.account_id = ? ORDER BY g.name COLLATE NOCASE",
+                (account_id,),
+            ).fetchall()
+        return tuple(Group(row["id"], row["name"], row["description"], row["invite_code"]) for row in rows)
+
+    def consent_to_receive(self, account_id, group_id):
+        with self.database.connection() as connection:
+            result = connection.execute(
+                "UPDATE memberships SET consented_at = ? WHERE account_id = ? AND group_id = ?",
+                (_timestamp(self.clock()), account_id, group_id),
+            )
+            if result.rowcount == 0:
+                raise NotFound("Group membership not found.")
+
+    def exercises_for_launcher(self, account_id, group_id):
+        with self.database.connection() as connection:
+            rows = connection.execute(
+                "SELECT id FROM exercises WHERE group_id = ? AND launcher_id = ? ORDER BY created_at DESC, id DESC",
+                (group_id, account_id),
+            ).fetchall()
+        return tuple(self._exercise_snapshot(row["id"]) for row in rows)
+
+    def visible_exercise_ids(self, account_id, group_id):
+        with self.database.connection() as connection:
+            member = connection.execute(
+                "SELECT 1 FROM memberships WHERE group_id = ? AND account_id = ?",
+                (group_id, account_id),
+            ).fetchone()
+            if member is None:
+                raise NotFound("Group not found.")
+            rows = connection.execute(
+                "SELECT e.id FROM exercises e WHERE e.group_id = ? AND "
+                "(e.launcher_id = ? OR EXISTS (SELECT 1 FROM exercise_recipients r WHERE r.exercise_id = e.id "
+                "AND r.account_id = ? AND (r.reported_at IS NOT NULL OR r.clicked_at IS NOT NULL))) "
+                "ORDER BY e.created_at DESC, e.id DESC",
+                (group_id, account_id, account_id),
+            ).fetchall()
+        return tuple(row["id"] for row in rows)
 
     def learning_path(self, account_id):
         with self.database.connection() as connection:
@@ -330,10 +373,19 @@ class HackYourMates:
         )
         return LessonAnswer(correct, completed, feedback)
 
-    def launch_exercise(self, launcher_id, group_id, recipient_ids, scheduled_for=None):
+    def launch_exercise(
+        self,
+        launcher_id,
+        group_id,
+        recipient_ids,
+        scheduled_for=None,
+        scenario_slug=UNIVERSITY_SCENARIO["slug"],
+    ):
         recipient_ids = list(recipient_ids or [])
         if not recipient_ids or len(recipient_ids) != len(set(recipient_ids)):
             raise InvalidInput("Choose one or more different group members.")
+        if scenario_slug != UNIVERSITY_SCENARIO["slug"]:
+            raise NotFound("Scenario not found.")
         now = self.clock()
         if scheduled_for is None:
             send_at = now
@@ -428,9 +480,9 @@ class HackYourMates:
                     f"Hello {row['recipient_name']},\n\n",
                     "Northbridge University Financial Aid is offering a tuition credit, but the claim window closes today.\n\n",
                     f"Review the offer: {reveal_url}\n\n",
-                    "If you think this message is a practice exercise, enter this reporting code in HackYourMates: ",
-                    f"{row['report_code']}\n\n",
-                    "This message is part of a consent-based security training exercise. It does not request credentials.\n",
+                    "You can verify the offer through contact details on the university's official website.\n\n",
+                    "---\n",
+                    f"Reference code: {row['report_code']}\n",
                 )),
             )
             try:
@@ -446,7 +498,7 @@ class HackYourMates:
                 with self.database.connection() as connection:
                     connection.execute(
                         "UPDATE exercise_recipients SET delivery_status = 'failed', delivery_error = ? WHERE id = ?",
-                        (str(error)[:250] or "Email delivery failed.", row["recipient_id"]),
+                        ("Email delivery failed.", row["recipient_id"]),
                     )
         with self.database.connection() as connection:
             counts = connection.execute(
@@ -468,14 +520,14 @@ class HackYourMates:
             if exercise is None:
                 raise NotFound("Exercise not found.")
             rows = connection.execute(
-                "SELECT r.id, r.account_id, r.delivery_status, r.delivery_error, r.reported_at, r.clicked_at, "
-                "r.outcome, a.display_name, a.email FROM exercise_recipients r JOIN accounts a ON a.id = r.account_id "
+                "SELECT r.id, r.account_id, r.delivery_status, r.delivery_error, "
+                "r.outcome, a.display_name FROM exercise_recipients r JOIN accounts a ON a.id = r.account_id "
                 "WHERE r.exercise_id = ? ORDER BY a.display_name COLLATE NOCASE",
                 (exercise_id,),
             ).fetchall()
         recipients = tuple(
             ExerciseRecipient(
-                row["id"], row["account_id"], row["display_name"], row["email"],
+                row["id"], row["account_id"], row["display_name"],
                 row["delivery_status"], row["delivery_error"], row["outcome"],
             )
             for row in rows
@@ -484,14 +536,6 @@ class HackYourMates:
             exercise["id"], exercise["group_id"], UNIVERSITY_SCENARIO["title"],
             exercise["scheduled_for"], exercise["status"], recipients,
         )
-
-    @staticmethod
-    def _outcome(reported_at, clicked_at):
-        if reported_at and (not clicked_at or reported_at <= clicked_at):
-            return "reported"
-        if clicked_at:
-            return "clicked"
-        return "pending"
 
     def report_exercise(self, account_id, reporting_code):
         code = (reporting_code or "").strip().upper()

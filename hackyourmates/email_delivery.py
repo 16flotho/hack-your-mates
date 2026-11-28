@@ -17,6 +17,7 @@ class ExerciseEmail:
     report_code: str
     reveal_url: str
     text: str
+    subject: str = "A message from Northbridge University"
 
 
 class SMTPEmailDelivery:
@@ -50,13 +51,15 @@ class SMTPEmailDelivery:
         message = SMTPMessage()
         message["From"] = self.from_address
         message["To"] = exercise_email.recipient_email
-        message["Subject"] = "A message from Northbridge University"
+        message["Subject"] = exercise_email.subject
         message.set_content(exercise_email.text)
         context = ssl.create_default_context()
-        with smtplib.SMTP(self.host, self.port, timeout=self.timeout) as smtp:
-            smtp.ehlo()
-            smtp.starttls(context=context)
-            smtp.ehlo()
+        smtp_class = smtplib.SMTP_SSL if self.port == 465 else smtplib.SMTP
+        with smtp_class(self.host, self.port, timeout=self.timeout, **({"context": context} if self.port == 465 else {})) as smtp:
+            if self.port != 465:
+                smtp.ehlo()
+                smtp.starttls(context=context)
+                smtp.ehlo()
             if self.username:
                 smtp.login(self.username, self.password)
             smtp.send_message(message)

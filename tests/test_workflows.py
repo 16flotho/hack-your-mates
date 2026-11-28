@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from hackyourmates.application import HackYourMates
-from hackyourmates.errors import AuthorizationError, ConsentRequired
+from hackyourmates.errors import AuthorizationError, ConsentRequired, InvalidInput
 
 
 class ControllableClock:
@@ -62,6 +62,7 @@ class WorkflowTests(unittest.TestCase):
 
         reopened = HackYourMates(self.database_path)
         self.assertEqual(member.id, reopened.authenticate("bob@example.test", "battery horse correct").id)
+        self.assertEqual({"Alice", "Bob"}, {participant.name for participant in reopened.group_details(member.id, joined.id).members})
 
     def test_learner_can_complete_the_lesson_without_an_exercise(self):
         learner = self.app.create_account("Casey", "casey@example.test", "learning is a long journey")
@@ -75,6 +76,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue(correct.correct)
         self.assertTrue(correct.completed)
         self.assertTrue(self.app.learning_path(learner.id)[0].completed)
+        self.assertTrue(HackYourMates(self.database_path).learning_path(learner.id)[0].completed)
 
     def test_launcher_sends_recipient_specific_emails_and_failures_are_independent(self):
         launcher = self.app.create_account("Alex", "alex@example.test", "a long demo password")
@@ -95,6 +97,18 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotEqual(first_message.reveal_url, second_message.reveal_url)
         self.assertIn(first_message.report_code, first_message.text)
         self.assertIn("tuition", first_message.text.lower())
+        self.assertNotIn("practice exercise", first_message.text.lower())
+        self.assertNotIn("password", first_message.text.lower())
+
+    def test_launcher_cannot_select_themselves_or_a_non_member(self):
+        launcher = self.app.create_account("Riley", "riley@example.test", "launcher password long")
+        other = self.app.create_account("Sam", "sam@example.test", "another password long")
+        group = self.app.create_group(launcher.id, "Small group")
+
+        with self.assertRaises(InvalidInput):
+            self.app.launch_exercise(launcher.id, group.id, [launcher.id])
+        with self.assertRaises(InvalidInput):
+            self.app.launch_exercise(launcher.id, group.id, [other.id])
 
     def test_recipient_can_report_their_own_exercise_once_before_clicking(self):
         launcher = self.app.create_account("Drew", "drew@example.test", "the launcher password")
@@ -132,6 +146,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(reveal, repeated_reveal)
         self.assertEqual("clicked", late_report.outcome)
         self.assertFalse(late_report.spotting_point_awarded)
+        scores = {entry.name: entry for entry in self.app.group_results(launcher.id, group.id).leaderboard}
+        self.assertEqual(1, scores["Fin"].launcher_points)
+        self.assertEqual(0, scores["Gray"].spotting_points)
 
     def test_leaderboard_and_revealed_results_do_not_spoil_pending_recipients(self):
         launcher = self.app.create_account("Harper", "harper@example.test", "launcher password long")
