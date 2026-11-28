@@ -301,7 +301,7 @@ Shown on Sam's phone after the cast and also available later under the attack lo
 
 ## Flow 11: Demo reset (operator)
 
-A command or protected route (`POST /demo/reset`, enabled only when `DEMO_MODE=1` and a secret header is present) that:
+A reset button backed by `POST /api/demo/reset`, enabled only when `DEMO_MODE=1`, that:
 
 1. deletes Sam's account, membership, voice consent, voice clone record (and the remote ElevenLabs voice), lesson completions, and recordings;
 2. clears all exercise outcomes, calls, and points in the demo group, and re-seeds the four simulated friends;

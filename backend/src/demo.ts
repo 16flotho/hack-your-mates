@@ -127,12 +127,12 @@ export async function resetDemoState(
   mediaKv: KVNamespace,
   elevenLabsApiKey: string | undefined,
 ): Promise<DemoResetReport> {
-  // 1. Identify non-Paul real users (e.g., Sam) before deleting rows
+  // Keep only the explicitly seeded accounts, including the simulated friends.
+  const defaultEmails = [DEMO_PAUL_EMAIL, ...SIMULATED_FRIENDS.map((friend) => friend.email)];
+  const placeholders = defaultEmails.map(() => "?").join(", ");
   const nonPaulAccounts = await db
-    .prepare(
-      "SELECT id FROM accounts WHERE is_simulated = 0 AND LOWER(email) != LOWER(?)",
-    )
-    .bind(DEMO_PAUL_EMAIL)
+    .prepare(`SELECT id FROM accounts WHERE LOWER(email) NOT IN (${placeholders})`)
+    .bind(...defaultEmails)
     .all<{ id: string }>();
 
   const nonPaulIds = nonPaulAccounts.results.map((r) => r.id);
@@ -144,14 +144,15 @@ export async function resetDemoState(
       `SELECT vc.id, vc.account_id, vc.voice_id
        FROM voice_clones vc
        JOIN accounts a ON a.id = vc.account_id
-       WHERE vc.deleted_at IS NULL AND a.is_simulated = 0 AND LOWER(a.email) != LOWER(?)`,
+       WHERE vc.deleted_at IS NULL AND LOWER(a.email) NOT IN (${placeholders})`,
     )
-    .bind(DEMO_PAUL_EMAIL)
+    .bind(...defaultEmails)
     .all<{ id: string; account_id: string; voice_id: string }>();
 
   for (const clone of activeClones.results) {
     if (clone.voice_id && !clone.voice_id.startsWith("local-")) {
-      await deleteVoice(elevenLabsApiKey, clone.voice_id);
+      const result = await deleteVoice(elevenLabsApiKey, clone.voice_id);
+      if (!result.ok) throw new Error(`Could not delete a voice clone: ${result.error}`);
     }
     deletedClones += 1;
   }
@@ -228,11 +229,11 @@ export async function resetDemoState(
     ]);
   }
 
-  // Also ensure no stale groups owned by deleted users remain
-  await db
-    .prepare("DELETE FROM groups WHERE invite_code != ? AND owner_id NOT IN (SELECT id FROM accounts)")
-    .bind(DEMO_INVITE_CODE)
-    .run();
+  // Remove extra groups and their memberships even when owned by a default user.
+  await db.batch([
+    db.prepare("DELETE FROM group_memberships WHERE group_id IN (SELECT id FROM groups WHERE invite_code != ?)").bind(DEMO_INVITE_CODE),
+    db.prepare("DELETE FROM groups WHERE invite_code != ?").bind(DEMO_INVITE_CODE),
+  ]);
 
   // 6. Re-seed Paul + Uni crew + 4 simulated friends
   const seeded = await ensureDemoSeeded(db);

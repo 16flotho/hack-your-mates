@@ -49,6 +49,10 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
@@ -633,6 +637,7 @@ fun TopSecurityBar(
     accountName: String? = null,
     onSettingsClick: (() -> Unit)? = null,
     onBackClick: (() -> Unit)? = null,
+    onHomeClick: (() -> Unit)? = null,
     rightSlot: (@Composable RowScope.() -> Unit)? = null,
 ) {
     Row(
@@ -657,7 +662,11 @@ fun TopSecurityBar(
                 modifier = Modifier
                     .size(40.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onBackClick),
+                    .clickable(onClick = onBackClick)
+                    .semantics {
+                        contentDescription = "Go back"
+                        role = Role.Button
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 BackIcon(tint = Ink, size = 20.dp)
@@ -694,6 +703,22 @@ fun TopSecurityBar(
                 )
             }
             Spacer(Modifier.width(8.dp))
+        }
+        if (onHomeClick != null) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onHomeClick)
+                    .semantics {
+                        contentDescription = "Go to home"
+                        role = Role.Button
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                HomeIcon(tint = Ink, size = 20.dp)
+            }
+            Spacer(Modifier.width(6.dp))
         }
         if (rightSlot != null) {
             rightSlot()

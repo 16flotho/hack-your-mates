@@ -8,9 +8,9 @@ export interface Env {
   LLM_API_URL: string;
   LLM_MODEL: string;
   DEMO_MODE: string;
-  DEMO_RESET_SECRET: string;
   ELEVENLABS_API_KEY?: string;
   LLM_API_KEY?: string;
+  FCM_SERVICE_ACCOUNT?: string;
 }
 
 export interface AccountRow {
@@ -126,6 +126,10 @@ export interface InterviewContext {
   recommended_scenario: string;
   recommended_channels: string[];
   summary: string;
+  /** What the interviewee said about their group: shared institution, club, topics, tools. */
+  group_context?: string;
+  /** 2-4 concrete, plausible pretext details drawn from the interview (events, services, deadlines). */
+  pretext_details?: string[];
 }
 
 export interface InterviewAnswerItem {

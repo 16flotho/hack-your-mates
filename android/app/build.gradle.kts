@@ -5,6 +5,12 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+// Firebase configuration is optional for local builds. The file is supplied per environment.
+val firebaseConfig = file("google-services.json")
+val firebase = if (firebaseConfig.exists()) groovy.json.JsonSlurper().parse(firebaseConfig) as Map<*, *> else null
+val firebaseClient = (firebase?.get("client") as? List<*>)?.mapNotNull { it as? Map<*, *> }
+    ?.firstOrNull { ((it["client_info"] as? Map<*, *>)?.get("android_client_info") as? Map<*, *>)?.get("package_name") == "com.hackyourmates.app" }
+
 android {
     namespace = "com.hackyourmates.app"
     compileSdk = 35
@@ -15,6 +21,16 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "1.0.0"
+
+        if (firebase != null && firebaseClient != null) {
+            val project = firebase["project_info"] as Map<*, *>
+            val clientInfo = firebaseClient["client_info"] as Map<*, *>
+            val apiKey = ((firebaseClient["api_key"] as List<*>).first() as Map<*, *>)["current_key"] as String
+            resValue("string", "google_app_id", clientInfo["mobilesdk_app_id"] as String)
+            resValue("string", "google_api_key", apiKey)
+            resValue("string", "gcm_defaultSenderId", project["project_number"] as String)
+            resValue("string", "project_id", project["project_id"] as String)
+        }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -54,6 +70,7 @@ android {
 }
 
 dependencies {
+    implementation("com.google.firebase:firebase-messaging:24.1.0")
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.compose)

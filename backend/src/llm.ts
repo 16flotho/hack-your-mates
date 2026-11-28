@@ -123,6 +123,8 @@ export async function extractInterviewContext(
     '- "recommended_scenario": slug string (prefer "university-account-reverification" if university/student/account context fits)',
     '- "recommended_channels": array from ["email", "voice_call"]',
     '- "summary": concise 1-sentence summary mentioning the participant and their goal',
+    '- "group_context": 1 short sentence on what the participant said about their friend group (shared institution, club, course, hobby, services or tools they all use); empty string if nothing was said',
+    '- "pretext_details": array of 0-4 short concrete details from the transcript that a realistic phishing pretext for THIS group could reference (e.g. "student portal", "exam registration", "campus Wi-Fi"); never invent facts not implied by the transcript',
     "",
     `Participant first name: ${firstNameOf(participantName)}`,
     `Transcript:\n${transcript.trim()}`,
@@ -139,6 +141,10 @@ export async function extractInterviewContext(
     const trusted = Array.isArray(parsed.trusted_senders)
       ? parsed.trusted_senders.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
       : fallback.trusted_senders;
+    const strList = (v: unknown): string[] =>
+      Array.isArray(v)
+        ? v.filter((i): i is string => typeof i === "string" && i.trim().length > 0).map((i) => i.trim().slice(0, 80)).slice(0, 4)
+        : [];
     const channels = Array.isArray(parsed.recommended_channels)
       ? parsed.recommended_channels.filter((item): item is string => item === "email" || item === "voice_call")
       : fallback.recommended_channels;
@@ -158,6 +164,9 @@ export async function extractInterviewContext(
         typeof parsed.summary === "string" && parsed.summary.trim()
           ? parsed.summary.trim()
           : fallback.summary,
+      group_context:
+        typeof parsed.group_context === "string" ? parsed.group_context.trim().slice(0, 200) : "",
+      pretext_details: strList(parsed.pretext_details),
     };
   } catch (err) {
     console.warn("Failed to parse LLM interview context JSON:", err);
@@ -207,4 +216,71 @@ export async function generateCallScript(
     return fallback;
   }
   return cleaned;
+}
+
+export interface EmailCopyParams {
+  scenario: string;
+  groupName: string;
+  groupDescription: string;
+  launcherFirstName: string;
+  targetFirstName: string;
+  contexts: InterviewContext[];
+}
+
+export interface EmailCopy {
+  subject: string;
+  intro: string;
+  urgency: string;
+}
+
+/**
+ * Tailors the (consented, in-group) simulation email copy to the group using interview context.
+ * Returns null on any failure so callers fall back to the static template.
+ */
+export async function generateEmailCopy(
+  config: LlmConfig,
+  params: EmailCopyParams,
+): Promise<EmailCopy | null> {
+  const facts = params.contexts
+    .flatMap((c) => [c.threat_context, c.group_context ?? "", ...(c.pretext_details ?? [])])
+    .filter((f): f is string => typeof f === "string")
+    .map((f) => f.trim())
+    .filter(Boolean);
+  if (facts.length === 0 && !params.groupDescription.trim()) {
+    return null;
+  }
+
+  const prompt = [
+    "Write the copy for ONE clearly consented phishing-awareness training email (a simulation sent between friends in a training group).",
+    "Make it feel specific to this group by weaving in the group facts below, while keeping it a believable but fake phishing pretext with the usual red flags (urgency, request to log in).",
+    "Respond ONLY with valid JSON having keys:",
+    '- "subject": max 80 chars',
+    '- "intro": 1-2 sentences, max 45 words, plain text, no greetings, no links',
+    '- "urgency": 1 sentence, max 25 words, with a 24-hour deadline',
+    "Do not invent real organisations, do not include URLs, names of real brands, or personal data beyond the facts given.",
+    "",
+    `Scenario: ${params.scenario}`,
+    `Group: ${params.groupName}${params.groupDescription ? ` (${params.groupDescription})` : ""}`,
+    `Facts from group members' onboarding interviews:\n- ${facts.join("\n- ") || "none"}`,
+  ].join("\n");
+
+  const raw = await callAnthropicProxy(config, prompt, 400);
+  if (!raw) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(stripMarkdownJsonFences(raw)) as Partial<EmailCopy>;
+    const subject = typeof parsed.subject === "string" ? parsed.subject.trim() : "";
+    const intro = typeof parsed.intro === "string" ? parsed.intro.trim() : "";
+    const urgency = typeof parsed.urgency === "string" ? parsed.urgency.trim() : "";
+    if (!subject || !intro || !urgency || subject.length > 100 || intro.length > 400 || urgency.length > 200) {
+      return null;
+    }
+    if (/https?:\/\//i.test(subject + intro + urgency)) {
+      return null;
+    }
+    return { subject, intro, urgency };
+  } catch {
+    return null;
+  }
 }

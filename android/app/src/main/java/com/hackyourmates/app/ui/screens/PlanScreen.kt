@@ -49,6 +49,8 @@ import com.hackyourmates.app.ui.theme.White
 @Composable
 fun PlanScreen(
     uiState: AppUiState,
+    onBack: () -> Unit,
+    onHome: () -> Unit,
     onLetsGo: () -> Unit,
 ) {
     val finish = uiState.interviewFinish
@@ -69,7 +71,11 @@ fun PlanScreen(
 
     DotGridBackground {
         Column(modifier = Modifier.fillMaxSize()) {
-            TopSecurityBar(accountName = uiState.user?.name)
+            TopSecurityBar(
+                accountName = uiState.user?.name,
+                onBackClick = onBack,
+                onHomeClick = onHome,
+            )
 
             Column(
                 modifier = Modifier
@@ -125,7 +131,7 @@ fun PlanScreen(
                     Spacer(Modifier.height(16.dp))
 
                     Text(
-                        text = "TRUSTED SENDERS TO WATCH FOR",
+                        text = "SENDERS YOU TRUST, MOST LIKELY TO BE IMPERSONATED",
                         style = MonoTextStyles.Kicker,
                         color = Teal,
                     )

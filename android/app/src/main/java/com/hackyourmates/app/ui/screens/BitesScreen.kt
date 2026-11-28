@@ -63,6 +63,7 @@ fun BitesScreen(
     onStartPolling: (String) -> Unit,
     onStopPolling: () -> Unit,
     onBackToPractice: () -> Unit,
+    onHome: () -> Unit,
 ) {
     var castingDone by remember(exerciseId, showCastAnimation) {
         mutableStateOf(!showCastAnimation)
@@ -81,9 +82,14 @@ fun BitesScreen(
     }
 
     if (!castingDone) {
-        CastingAnimationScreen(
-            onFinished = { castingDone = true },
-        )
+        Box(modifier = Modifier.fillMaxSize()) {
+            CastingAnimationScreen(onFinished = { castingDone = true })
+            TopSecurityBar(
+                accountName = uiState.user?.name,
+                onBackClick = onBackToPractice,
+                onHomeClick = onHome,
+            )
+        }
         return
     }
 
@@ -95,7 +101,11 @@ fun BitesScreen(
 
     DotGridBackground {
         Column(modifier = Modifier.fillMaxSize()) {
-            TopSecurityBar(accountName = uiState.user?.name, onBackClick = onBackToPractice)
+            TopSecurityBar(
+                accountName = uiState.user?.name,
+                onBackClick = onBackToPractice,
+                onHomeClick = onHome,
+            )
 
             Column(
                 modifier = Modifier

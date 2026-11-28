@@ -387,6 +387,71 @@ fun BackIcon(
 }
 
 @Composable
+fun HomeIcon(
+    tint: Color = Ink,
+    modifier: Modifier = Modifier,
+    size: Dp = 18.dp,
+) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val stroke = w * 0.1f
+        val roof = Path().apply {
+            moveTo(w * 0.12f, h * 0.48f)
+            lineTo(w * 0.5f, h * 0.14f)
+            lineTo(w * 0.88f, h * 0.48f)
+        }
+        drawPath(
+            path = roof,
+            color = tint,
+            style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.22f, h * 0.43f),
+            end = Offset(w * 0.22f, h * 0.86f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.78f, h * 0.43f),
+            end = Offset(w * 0.78f, h * 0.86f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.22f, h * 0.86f),
+            end = Offset(w * 0.78f, h * 0.86f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.43f, h * 0.86f),
+            end = Offset(w * 0.43f, h * 0.61f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.57f, h * 0.86f),
+            end = Offset(w * 0.57f, h * 0.61f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.43f, h * 0.61f),
+            end = Offset(w * 0.57f, h * 0.61f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+    }
+}
+
+@Composable
 fun BookIcon(
     tint: Color = Ink,
     modifier: Modifier = Modifier,

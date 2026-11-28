@@ -39,6 +39,8 @@ export function buildExerciseEmail(params: {
   token: string;
   reportCode: string;
   scenario: string;
+  /** Optional group-tailored copy that replaces the static subject/intro/urgency. */
+  copy?: { subject: string; intro: string; urgency: string } | null;
 }): BuiltExerciseEmail {
   const isTuition = params.scenario === "tuition-credit";
   const fromName =
@@ -47,16 +49,16 @@ export function buildExerciseEmail(params: {
   const fromAddress = params.fromAddress?.trim() || "it-support@northbridge-univ-verify.com";
   const baseUrl = params.appBaseUrl.replace(/\/+$/, "");
   const ctaTargetUrl = `${baseUrl}/exercise/${encodeURIComponent(params.token)}`;
-  const subject = isTuition
+  const subject = params.copy?.subject ?? (isTuition
     ? "Action required: claim your university tuition credit"
-    : "Action required: re-verify your student account";
+    : "Action required: re-verify your student account");
   const greeting = "Dear Student,";
-  const introParagraph = isTuition
+  const introParagraph = params.copy?.intro ?? (isTuition
     ? "Following this semester's student fee reconciliation, Northbridge University Bursar Office has queued a tuition credit adjustment for your student record."
-    : "Following last week's student directory data incident, Northbridge University IT Services is requiring all students to re-verify their campus portal credentials.";
-  const urgencyText = isTuition
+    : "Following last week's student directory data incident, Northbridge University IT Services is requiring all students to re-verify their campus portal credentials.");
+  const urgencyText = params.copy?.urgency ?? (isTuition
     ? "Your pending tuition credit will expire within 24 hours if your student payout details are not confirmed."
-    : "Your student account and email access will be suspended within 24 hours if verification is not completed.";
+    : "Your student account and email access will be suspended within 24 hours if verification is not completed.");
   const ctaLabel = isTuition ? "Claim tuition credit" : "Log in to re-verify";
   const footerText = `${fromName} · Reference code: ${params.reportCode}`;
 

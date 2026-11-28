@@ -117,11 +117,10 @@ class ApiClient(
     suspend fun checkHealth(): HealthResponse =
         executeJson(getRequest("/api/health"))
 
-    suspend fun demoReset(secret: String): DemoResetResponse =
+    suspend fun demoReset(): DemoResetResponse =
         executeJson(
             emptyPostRequest(
                 path = "/api/demo/reset",
-                extraHeaders = if (secret.isNotBlank()) mapOf("X-Demo-Reset-Secret" to secret) else emptyMap(),
             ),
         )
 
@@ -131,8 +130,8 @@ class ApiClient(
     suspend fun joinWithInvite(code: String, request: JoinRequest): AuthResponse =
         executeJson(postJsonRequest("/api/join/${code.trim()}", request))
 
-    suspend fun login(email: String, password: String): AuthResponse =
-        executeJson(postJsonRequest("/api/auth/login", LoginRequest(email.trim(), password)))
+    suspend fun login(email: String): AuthResponse =
+        executeJson(postJsonRequest("/api/auth/login", LoginRequest(email.trim())))
 
     suspend fun getMe(): UserProfile =
         executeJson(getRequest("/api/me"))

@@ -24,6 +24,8 @@ import com.hackyourmates.app.data.PendingCallDto
 import com.hackyourmates.app.data.PracticeResponse
 import com.hackyourmates.app.data.SessionStore
 import com.hackyourmates.app.data.UserProfile
+import com.hackyourmates.app.calls.PushRegistration
+import com.hackyourmates.app.calls.IncomingCalls
 import java.io.File
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -91,6 +93,8 @@ data class AppUiState(
 
     // Learn & Lesson
     val learnData: LearnResponse? = null,
+    val isLoadingLearn: Boolean = true,
+    val learnLoadError: Boolean = false,
     val justUnlockedMission: Boolean = false,
     val activeLesson: LearningModule? = null,
 
@@ -177,10 +181,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun triggerDemoReset(secret: String, onDone: (String) -> Unit = {}) {
+    fun triggerDemoReset(onDone: (String) -> Unit = {}) {
         viewModelScope.launch {
             _uiState.update { it.copy(isResettingDemo = true, errorMessage = null) }
-            runCatching { apiClient.demoReset(secret) }
+            runCatching { apiClient.demoReset() }
                 .onSuccess { res ->
                     _uiState.update {
                         it.copy(
@@ -202,11 +206,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun signIn(email: String, password: String, onSuccess: () -> Unit) {
+    fun signIn(email: String, onSuccess: () -> Unit) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             runCatching {
-                val auth = apiClient.login(email, password)
+                val auth = apiClient.login(email)
                 sessionStore.saveSession(auth)
                 val me = runCatching { apiClient.getMe() }.getOrNull() ?: auth.resolvedUser()
                 me?.let { sessionStore.saveUser(it) }
@@ -223,6 +227,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 refreshLearn()
                 refreshPractice()
                 startCallPolling()
+                PushRegistration.register(getApplication())
                 onSuccess()
             }.onFailure { err ->
                 _uiState.update {
@@ -236,6 +241,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun signOut(onSignedOut: () -> Unit = {}) {
+        PushRegistration.unregister(getApplication())
         stopCallPolling()
         stopBitesPolling()
         audioHelper.release()
@@ -293,6 +299,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     ),
                 )
                 sessionStore.saveSession(res)
+                PushRegistration.register(getApplication())
                 res
             }.onSuccess { res ->
                 val info = _uiState.value.inviteInfo
@@ -356,6 +363,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         isLoading = false,
                         errorMessage = err.message ?: "Could not save consent.",
                     )
+                }
+            }
+        }
+    }
+
+    /** Toggles voice consent from the voice interview page, keeping the attack opt-in unchanged. */
+    fun setVoiceConsent(groupId: String, enabled: Boolean) {
+        val state = _uiState.value
+        val exercise = state.exerciseConsent || state.practiceData?.canReceiveExercises == true
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            runCatching {
+                apiClient.submitConsent(
+                    ConsentRequest(groupId = groupId, exerciseConsent = exercise, voiceConsent = enabled),
+                )
+            }.onSuccess {
+                _uiState.update { it.copy(isLoading = false, voiceConsent = enabled) }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(isLoading = false, errorMessage = err.message ?: "Could not save voice choice.")
                 }
             }
         }
@@ -613,14 +640,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshLearn() {
+        _uiState.update { it.copy(isLoadingLearn = true, learnLoadError = false) }
         viewModelScope.launch {
             val gid = _uiState.value.activeGroupId ?: sessionStore.activeGroupId
             runCatching { apiClient.getLearn(gid) }
                 .onSuccess { learn ->
-                    _uiState.update { it.copy(learnData = learn) }
+                    _uiState.update { it.copy(learnData = learn, isLoadingLearn = false, learnLoadError = false) }
                 }
                 .onFailure { err ->
                     Log.w(TAG, "refreshLearn failed", err)
+                    _uiState.update { it.copy(isLoadingLearn = false, learnLoadError = true) }
                 }
         }
     }
@@ -885,6 +914,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startCallPolling() {
         if (!sessionStore.isSignedIn) return
+        PushRegistration.register(getApplication())
         if (callPollingJob?.isActive == true) return
         callPollingJob = viewModelScope.launch {
             while (isActive) {
@@ -921,14 +951,42 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         callPollingJob = null
     }
 
+    fun openPushedCall(id: String, answer: Boolean) {
+        viewModelScope.launch {
+            val existing = _uiState.value.incomingCall
+            val call = if (existing?.call?.id == id) existing.call else
+                runCatching { apiClient.getPendingCall().call }.getOrNull()?.takeIf { it.id == id }
+            if (call != null) {
+                if (existing?.call?.id != id) {
+                    lastHandledCallId = id
+                    _uiState.update { it.copy(incomingCall = IncomingCallUiState(call)) }
+                    if (!answer) audioHelper.startIncomingRingtone(viewModelScope)
+                }
+                IncomingCalls.showInApp(getApplication(), id)
+                if (answer && _uiState.value.incomingCall?.phase == IncomingCallUiPhase.RINGING) acceptIncomingCall()
+            } else {
+                IncomingCalls.finish(getApplication(), id)
+            }
+        }
+    }
+
     fun acceptIncomingCall() {
         val current = _uiState.value.incomingCall ?: return
+        IncomingCalls.answer(getApplication(), current.call.id)
         audioHelper.stopIncomingRingtone()
         _uiState.update {
             it.copy(incomingCall = current.copy(phase = IncomingCallUiPhase.PLAYING, error = null))
         }
         viewModelScope.launch {
-            runCatching { apiClient.answerCall(current.call.id) }
+            val answer = runCatching { apiClient.answerCall(current.call.id) }
+            if (answer.isFailure) {
+                IncomingCalls.finish(getApplication(), current.call.id)
+                _uiState.update { state ->
+                    val callState = state.incomingCall ?: return@update state
+                    state.copy(incomingCall = callState.copy(phase = IncomingCallUiPhase.ENDED, error = "This call is no longer available."))
+                }
+                return@launch
+            }
             val audioUrl = current.call.audioUrl ?: "/api/calls/${current.call.id}/audio"
             runCatching {
                 apiClient.downloadAuthorizedAudio(audioUrl, "call_${current.call.id}")
@@ -943,6 +1001,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     },
                     onCompleted = {
+                        IncomingCalls.finish(getApplication(), current.call.id)
                         _uiState.update { state ->
                             val callState = state.incomingCall ?: return@update state
                             state.copy(
@@ -954,6 +1013,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     },
                     onError = { msg ->
+                        IncomingCalls.finish(getApplication(), current.call.id)
                         _uiState.update { state ->
                             val callState = state.incomingCall ?: return@update state
                             state.copy(
@@ -966,6 +1026,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     },
                 )
             }.onFailure { err ->
+                IncomingCalls.finish(getApplication(), current.call.id)
                 // Still show the live captions cleanly and transition after a short pause if audio failed
                 _uiState.update { state ->
                     val callState = state.incomingCall ?: return@update state
@@ -987,6 +1048,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun declineIncomingCall() {
         val current = _uiState.value.incomingCall ?: return
+        IncomingCalls.finish(getApplication(), current.call.id)
         audioHelper.stopIncomingRingtone()
         audioHelper.stopPlayback()
         _uiState.update { it.copy(incomingCall = null) }
@@ -996,6 +1058,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun dismissEndedCall() {
+        _uiState.value.incomingCall?.let { IncomingCalls.finish(getApplication(), it.call.id) }
         audioHelper.stopIncomingRingtone()
         audioHelper.stopPlayback()
         _uiState.update { it.copy(incomingCall = null) }

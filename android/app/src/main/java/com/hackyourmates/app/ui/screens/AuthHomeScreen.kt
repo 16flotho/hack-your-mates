@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -36,7 +37,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -63,14 +63,13 @@ import com.hackyourmates.app.ui.theme.White
 fun AuthHomeScreen(
     uiState: AppUiState,
     onOpenInvite: (String) -> Unit,
-    onSignIn: (String, String) -> Unit,
+    onSignIn: (String) -> Unit,
     onUpdateBaseUrl: (String) -> Unit,
     onCheckHealth: () -> Unit,
-    onDemoReset: (String) -> Unit,
+    onDemoReset: () -> Unit,
 ) {
     var inviteCode by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
     var showServerDialog by remember { mutableStateOf(false) }
 
     DotGridBackground {
@@ -79,6 +78,7 @@ fun AuthHomeScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -195,7 +195,7 @@ fun AuthHomeScreen(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Already run a group? Sign in with your email and password.",
+                    text = "Already joined a group? Sign in with your email.",
                     color = Muted,
                     fontSize = 13.sp,
                 )
@@ -207,20 +207,20 @@ fun AuthHomeScreen(
                     placeholder = "paul@uni.example",
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                 )
-                Spacer(Modifier.height(12.dp))
-                SecurityTextField(
-                    value = password,
-                    onValueChange = { password = it },
-                    label = "Password",
-                    placeholder = "Enter your password",
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                )
                 Spacer(Modifier.height(14.dp))
                 SecurityButton(
                     text = if (uiState.isLoading) "Signing in..." else "Sign in",
-                    onClick = { onSignIn(email, password) },
-                    enabled = email.isNotBlank() && password.isNotBlank() && !uiState.isLoading,
+                    onClick = { onSignIn(email) },
+                    enabled = email.isNotBlank() && !uiState.isLoading,
+                    variant = SecurityButtonVariant.Secondary,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(10.dp))
+                // Saved demo account: Paul owns "Uni crew" and invites friends into it.
+                SecurityButton(
+                    text = "Continue as Paul (demo inviter)",
+                    onClick = { onSignIn("paul@uni.example") },
+                    enabled = !uiState.isLoading,
                     variant = SecurityButtonVariant.Secondary,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -252,11 +252,11 @@ fun ServerAndDemoToolsDialog(
     isResettingDemo: Boolean,
     onSaveUrl: (String) -> Unit,
     onCheckHealth: () -> Unit,
-    onDemoReset: (String) -> Unit,
+    onDemoReset: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     var urlInput by remember(currentUrl) { mutableStateOf(currentUrl) }
-    var resetSecret by remember { mutableStateOf("") }
+    var confirmReset by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -315,20 +315,13 @@ fun ServerAndDemoToolsDialog(
                     style = MonoTextStyles.Kicker,
                     color = Muted,
                 )
-                SecurityTextField(
-                    value = resetSecret,
-                    onValueChange = { resetSecret = it },
-                    label = "Reset secret header",
-                    placeholder = "DEMO_RESET_SECRET",
-                    monospace = true,
-                    visualTransformation = PasswordVisualTransformation(),
+                Text(
+                    text = "Restore Paul and the four demo friends. This removes other accounts, groups, exercises and their voice clones for everyone using this server.",
+                    color = Navy,
                 )
                 SecurityButton(
-                    text = if (isResettingDemo) "Resetting..." else "Reset demo state",
-                    onClick = {
-                        onSaveUrl(urlInput)
-                        onDemoReset(resetSecret)
-                    },
+                    text = if (isResettingDemo) "Resetting..." else "Restore default users",
+                    onClick = { confirmReset = true },
                     enabled = !isResettingDemo,
                     variant = SecurityButtonVariant.Attack,
                     compact = true,
@@ -342,4 +335,21 @@ fun ServerAndDemoToolsDialog(
             }
         },
     )
+    if (confirmReset) {
+        AlertDialog(
+            onDismissRequest = { confirmReset = false },
+            title = { Text("Restore default users?") },
+            text = { Text("This affects everyone on the selected server and deletes the other accounts and their demo data.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmReset = false
+                    onSaveUrl(urlInput)
+                    onDemoReset()
+                }) { Text("Restore defaults") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmReset = false }) { Text("Cancel") }
+            },
+        )
+    }
 }

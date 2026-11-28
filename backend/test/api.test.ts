@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import app from "../src/index";
+import { sendCallPush } from "../src/push";
 import type { Env } from "../src/types";
 import { NodeSqliteD1Database } from "./d1-adapter";
 import { InMemoryKVNamespace, MockSendEmail } from "./mocks";
@@ -19,7 +20,9 @@ interface FetchCallRecord {
 }
 
 function createTestEnv(overrides?: Partial<Env>) {
-  const db = new NodeSqliteD1Database(MIGRATION_SQL);
+  const deliveryMigration = readFileSync(resolve(process.cwd(), "migrations/0002_delivery_addresses.sql"), "utf8");
+  const pushMigration = readFileSync(resolve(process.cwd(), "migrations/0003_push_devices.sql"), "utf8");
+  const db = new NodeSqliteD1Database(`${MIGRATION_SQL}\n${deliveryMigration}\n${pushMigration}`);
   const kvStore = new InMemoryKVNamespace();
   const mediaKv = kvStore as unknown as KVNamespace;
   const email = new MockSendEmail();
@@ -35,7 +38,6 @@ function createTestEnv(overrides?: Partial<Env>) {
       "https://llm.hackatum.check24.de/api/v1/proxy/anthropic/auto/v1/messages",
     LLM_MODEL: "claude-haiku-5-5",
     DEMO_MODE: "1",
-    DEMO_RESET_SECRET: "demo-reset-secret",
     ELEVENLABS_API_KEY: "test-elevenlabs-key",
     LLM_API_KEY: "test-llm-key",
     ...overrides,
@@ -165,6 +167,46 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
     vi.unstubAllGlobals();
   });
 
+  it("registers device tokens for the signed-in account and protects deletion", async () => {
+    const { env, db } = createTestEnv();
+    await req(env, "/api/health");
+    const login = async (email: string, password: string) => {
+      const response = await req(env, "/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, password }) });
+      return (await response.json()) as { token: string };
+    };
+    const paul = await login("paul@uni.example", "demo-paul");
+    const join = await req(env, "/api/join/UNICREW", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Sam", email: "sam@uni.example" }) });
+    const sam = await join.json() as { token: string };
+    const request = (method: string) => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: "device-token" }) });
+    expect((await req(env, "/api/push-device", request("PUT"))).status).toBe(401);
+    expect((await req(env, "/api/push-device", request("PUT"), paul.token)).status).toBe(200);
+    expect((await req(env, "/api/push-device", request("DELETE"), sam.token)).status).toBe(200);
+    expect(await db.prepare("SELECT token FROM push_devices WHERE token = ?").bind("device-token").first()).toBeTruthy();
+    expect((await req(env, "/api/push-device", request("PUT"), sam.token)).status).toBe(200);
+    expect((await req(env, "/api/push-device", request("DELETE"), paul.token)).status).toBe(200);
+    expect(await db.prepare("SELECT token FROM push_devices WHERE token = ?").bind("device-token").first()).toBeTruthy();
+    expect((await req(env, "/api/push-device", request("DELETE"), sam.token)).status).toBe(200);
+    expect(await db.prepare("SELECT token FROM push_devices WHERE token = ?").bind("device-token").first()).toBeNull();
+  });
+
+  it("sends a short-lived FCM wakeup without call contents", async () => {
+    const keys = await crypto.subtle.generateKey({ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"]) as CryptoKeyPair;
+    const pkcs8 = new Uint8Array(await crypto.subtle.exportKey("pkcs8", keys.privateKey) as ArrayBuffer);
+    const privateKey = `-----BEGIN PRIVATE KEY-----\n${btoa(String.fromCharCode(...pkcs8))}\n-----END PRIVATE KEY-----`;
+    const { env } = createTestEnv({ FCM_SERVICE_ACCOUNT: JSON.stringify({ project_id: "test-project", client_email: "service@example.test", private_key: privateKey }) });
+    await req(env, "/api/health");
+    const login = await req(env, "/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: "paul@uni.example", password: "demo-paul" }) });
+    const { token } = await login.json() as { token: string };
+    await req(env, "/api/push-device", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: "device-token" }) }, token);
+    const account = await env.DB.prepare("SELECT id FROM accounts WHERE email = ?").bind("paul@uni.example").first<{ id: string }>();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => new Response(JSON.stringify(String(input).includes("oauth2.googleapis.com") ? { access_token: "access" } : { name: "sent" }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await sendCallPush(env, account!.id, "call-id");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const sent = JSON.parse(fetchMock.mock.calls[1]![1]!.body as string);
+    expect(sent.message).toEqual({ token: "device-token", data: { type: "incoming_call", callId: "call-id" }, android: { priority: "high", ttl: "60s" } });
+  });
+
   it("Flow 1 & 2: Invite OG HTML, metadata, passwordless join, duplicate 409, and Paul login", async () => {
     const { env } = createTestEnv();
 
@@ -230,24 +272,84 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
     });
     expect(dupRes.status).toBe(409);
 
-    // Passwordless account cannot log in with password
+    // A member who joined without a password can sign in using their email.
     const samLoginRes = await req(env, "/api/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email: "sam@uni.example", password: "!unusable!" }),
+      body: JSON.stringify({ email: "  SAM@uni.example  " }),
     });
-    expect(samLoginRes.status).toBe(401);
+    expect(samLoginRes.status).toBe(200);
+    const samLogin = await samLoginRes.json() as { token: string; account: { id: string } };
+    expect(samLogin.token).toBeTruthy();
+    expect(samLogin.account.id).toBe(joined.account.id);
 
-    // Paul logs in with demo password
+    // Existing demo accounts also sign in without passwords.
     const paulLoginRes = await req(env, "/api/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email: "paul@uni.example", password: "demo-paul" }),
+      body: JSON.stringify({ email: "paul@uni.example" }),
     });
     expect(paulLoginRes.status).toBe(200);
     const paulLogin = (await paulLoginRes.json()) as { token: string; account: { name: string } };
     expect(paulLogin.token).toBeTruthy();
     expect(paulLogin.account.name).toBe("Paul");
+
+    for (const [email, status] of [["", 400], ["bad-email", 400], ["unknown@example.com", 401], ["maya@sim.hackyourmates.local", 401]] as const) {
+      const response = await req(env, "/api/auth/login", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email }),
+      });
+      expect(response.status).toBe(status);
+    }
+  });
+
+  it("routes only the configured demo recipient to its delivery address", async () => {
+    const { env, db, email } = createTestEnv();
+    const join = await req(env, "/api/join/UNICREW", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Sam", email: "sam@uni.example" }),
+    });
+    const { token } = (await join.json()) as { token: string };
+    await db.prepare("INSERT INTO account_delivery_addresses (account_id, email) VALUES (?, ?)")
+      .bind("acc-paul", "inbox@example.com").run();
+    const launch = await req(env, "/api/exercises", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ channels: ["email"] }),
+    }, token);
+    expect(launch.status).toBe(201);
+    expect(email.sentMessages).toHaveLength(1);
+    expect(email.sentMessages[0]).toMatchObject({ to: "inbox@example.com" });
+    const selfTest = await req(env, "/api/exercises", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ channels: ["email"], isTestRun: true }),
+    }, token);
+    expect(selfTest.status).toBe(201);
+    expect(email.sentMessages[1]).toMatchObject({ to: "sam@uni.example" });
+  });
+
+  it("uses the default voice for calls without voice-cloning consent", async () => {
+    const { env, kvStore } = createTestEnv();
+    const join = await req(env, "/api/join/UNICREW", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Sam", email: "sam@uni.example", phone: "+491709998877" }),
+    });
+    const { token } = (await join.json()) as { token: string };
+    const practice = await req(env, "/api/practice", {}, token);
+    expect(await practice.json()).toMatchObject({ canUseVoiceCall: true, hasVoiceConsent: false });
+    const launch = await req(env, "/api/exercises", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ channels: ["email", "voice_call"] }),
+    }, token);
+    expect(launch.status).toBe(201);
+    expect(await launch.json()).toMatchObject({ callCreatedCount: 1 });
+    expect(fetchCalls.some((call) => call.url.includes("/text-to-speech/21m00Tcm4TlvDq8ikWAM"))).toBe(true);
+    expect(fetchCalls.some((call) => call.url.includes("/voices/add"))).toBe(false);
+    const cached = await kvStore.list({ prefix: "call-tts-cache/21m00Tcm4TlvDq8ikWAM/" });
+    expect(cached.keys.length).toBeGreaterThan(0);
   });
 
   it("Flow 3 & 4: Consent toggles, voice delete, interview STT + Anthropic context + ElevenLabs clone + fallbacks", async () => {
@@ -507,9 +609,17 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
       mod01Completed: boolean;
       msn02Unlocked: boolean;
       demoPath: Array<{ slug: string; locked: boolean }>;
+      chapters: Array<{ title: string; modules: Array<{ slug: string; content: string[]; questions: unknown[] }> }>;
     };
     expect(learnBefore.mod01Completed).toBe(false);
     expect(learnBefore.msn02Unlocked).toBe(false);
+    expect(learnBefore.chapters.map((chapter) => chapter.title)).toEqual([
+      "Spot the bait", "Lock your doors", "Smarter scams", "AI fakes",
+    ]);
+    expect(learnBefore.chapters.map((chapter) => chapter.modules.length)).toEqual([5, 5, 5, 6]);
+    expect(learnBefore.chapters.flatMap((chapter) => chapter.modules).every(
+      (lesson) => lesson.slug && lesson.content.length > 0 && lesson.questions.length > 0,
+    )).toBe(true);
     expect(learnBefore.demoPath.find((l) => l.slug === "msn-02-hack-mates")?.locked).toBe(
       true,
     );
@@ -663,6 +773,8 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
       paulToken,
     );
     expect(answerRes.status).toBe(200);
+    expect((await req(env, `/api/calls/${pendingCallData.call!.id}/answer`, { method: "POST" }, paulToken)).status).toBe(409);
+    expect((await req(env, `/api/calls/${pendingCallData.call!.id}/decline`, { method: "POST" }, paulToken)).status).toBe(409);
 
     const pendingAfterAnswer = (await (
       await req(env, "/api/calls/pending", {}, paulToken)
@@ -852,16 +964,14 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
     const samRank = practicePaul.ranking.find((r) => r.name === "Sam")!;
     expect(samRank.launcherPoints).toBe(2); // Paul + Maya
 
-    // 10. Flow 11: Demo reset rejects bad secret, succeeds with right secret
-    const badReset = await req(env, "/api/demo/reset", {
+    // 10. Flow 11: Demo reset is disabled outside demo mode and needs no secret.
+    const disabledReset = await req({ ...env, DEMO_MODE: "0" }, "/api/demo/reset", {
       method: "POST",
-      headers: { "X-Demo-Reset-Secret": "wrong" },
     });
-    expect(badReset.status).toBe(403);
+    expect(disabledReset.status).toBe(403);
 
     const resetRes = await req(env, "/api/demo/reset", {
       method: "POST",
-      headers: { "X-Demo-Reset-Secret": "demo-reset-secret" },
     });
     expect(resetRes.status).toBe(200);
     const resetData = (await resetRes.json()) as {
@@ -887,6 +997,49 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
       await req(env, "/api/invites/UNICREW")
     ).json()) as { memberCount: number };
     expect(inviteAfterReset.memberCount).toBe(5);
+  });
+
+  it("restores only seeded accounts and the default group", async () => {
+    const { env, db } = createTestEnv();
+    await req(env, "/api/invites/UNICREW");
+    await db.prepare("INSERT INTO accounts (id, name, email, is_simulated, created_at) VALUES (?, ?, ?, ?, ?)")
+      .bind("extra-sim", "Extra", "extra@example.com", 1, 1).run();
+    await db.prepare("INSERT INTO groups (id, name, invite_code, owner_id, created_at) VALUES (?, ?, ?, ?, ?)")
+      .bind("extra-group", "Extra", "EXTRA", "acc-paul", 1).run();
+    await db.prepare("INSERT INTO group_memberships (account_id, group_id, joined_at) VALUES (?, ?, ?)")
+      .bind("acc-paul", "extra-group", 1).run();
+
+    const response = await req(env, "/api/demo/reset", {
+      method: "POST",
+    });
+    expect(response.status).toBe(200);
+    const accounts = await db.prepare("SELECT email FROM accounts ORDER BY email").all<{ email: string }>();
+    expect(accounts.results.map((account) => account.email)).toEqual([
+      "jonas@sim.hackyourmates.local", "leo@sim.hackyourmates.local",
+      "maya@sim.hackyourmates.local", "nina@sim.hackyourmates.local", "paul@uni.example",
+    ]);
+    const groups = await db.prepare("SELECT invite_code FROM groups").all<{ invite_code: string }>();
+    expect(groups.results).toEqual([{ invite_code: "UNICREW" }]);
+    const memberships = await db.prepare("SELECT group_id FROM group_memberships WHERE group_id = ?")
+      .bind("extra-group").all();
+    expect(memberships.results).toHaveLength(0);
+  });
+
+  it("preserves the account if its remote voice clone cannot be deleted", async () => {
+    const { env, db } = createTestEnv();
+    await req(env, "/api/invites/UNICREW");
+    await db.prepare("INSERT INTO accounts (id, name, email, is_simulated, created_at) VALUES (?, ?, ?, ?, ?)")
+      .bind("extra", "Extra", "extra@example.com", 0, 1).run();
+    await db.prepare("INSERT INTO voice_clones (id, account_id, provider, voice_id, status, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .bind("clone", "extra", "elevenlabs", "remote-voice", "ready", 1).run();
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("unavailable", { status: 503 })));
+
+    const response = await req(env, "/api/demo/reset", {
+      method: "POST",
+    });
+    expect(response.status).toBe(500);
+    expect(await db.prepare("SELECT id FROM accounts WHERE id = ?").bind("extra").first()).toBeTruthy();
+    expect(await db.prepare("SELECT id FROM voice_clones WHERE id = ?").bind("clone").first()).toBeTruthy();
   });
 
   it("Call expires as missed after 60 seconds", async () => {
@@ -1187,7 +1340,6 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
     // Demo reset keeps Paul's cached call audio intact
     await req(env, "/api/demo/reset", {
       method: "POST",
-      headers: { "X-Demo-Reset-Secret": "demo-reset-secret" },
     });
     expect(
       Array.from(kvStore.store.keys()).some((k) => k.startsWith("call-tts-cache/")),

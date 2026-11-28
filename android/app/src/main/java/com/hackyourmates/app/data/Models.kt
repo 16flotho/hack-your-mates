@@ -37,7 +37,6 @@ data class JoinRequest(
 @Serializable
 data class LoginRequest(
     val email: String,
-    val password: String,
 )
 
 @Serializable
@@ -243,10 +242,10 @@ data class PracticeResponse(
         get() = canReceiveExercises || (activeGroup?.exerciseConsent == true)
 
     val effectiveHasVoiceClone: Boolean
-        get() = hasVoiceClone || canUseVoiceCall || voiceCloneStatus == "ready"
+        get() = hasVoiceClone || voiceCloneStatus == "ready"
 
     val effectiveHasVoiceConsent: Boolean
-        get() = hasVoiceConsent || (activeGroup?.voiceConsent == true) || canUseVoiceCall
+        get() = hasVoiceConsent || (activeGroup?.voiceConsent == true)
 }
 
 @Serializable
@@ -435,6 +434,7 @@ data class PendingCallDto(
     val script: String = "",
     val audioUrl: String? = null,
     val status: String = "pending",
+    val expiresAt: Long = 0,
 )
 
 @Serializable

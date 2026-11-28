@@ -87,10 +87,10 @@ export class InMemoryKVNamespace {
 }
 
 export class MockSendEmail implements SendEmail {
-  public sentMessages: Array<EmailMessage | EmailMessageBuilder> = [];
+  public sentMessages: Array<EmailMessage | Parameters<SendEmail["send"]>[0]> = [];
   public shouldThrowError: string | null = null;
 
-  async send(message: EmailMessage | EmailMessageBuilder): Promise<EmailSendResult> {
+  async send(message: EmailMessage | Parameters<SendEmail["send"]>[0]): Promise<EmailSendResult> {
     if (this.shouldThrowError) {
       throw new Error(this.shouldThrowError);
     }

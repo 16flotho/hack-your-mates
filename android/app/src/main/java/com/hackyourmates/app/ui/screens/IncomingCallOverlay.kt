@@ -40,6 +40,7 @@ import com.hackyourmates.app.ui.components.PhoneOffIcon
 import com.hackyourmates.app.ui.components.SecurityButton
 import com.hackyourmates.app.ui.components.SecurityButtonVariant
 import com.hackyourmates.app.ui.components.ShieldIcon
+import com.hackyourmates.app.ui.components.TopSecurityBar
 import com.hackyourmates.app.ui.theme.BriefingSubtitle
 import com.hackyourmates.app.ui.theme.CallAcceptGreen
 import com.hackyourmates.app.ui.theme.Coral
@@ -57,6 +58,7 @@ fun IncomingCallOverlay(
     onAccept: () -> Unit,
     onDecline: () -> Unit,
     onDismissEnded: () -> Unit,
+    onHome: () -> Unit,
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "callRing")
     val ringScale by infiniteTransition.animateFloat(
@@ -74,12 +76,24 @@ fun IncomingCallOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Navy)
-            .systemBarsPadding()
-            .padding(horizontal = 24.dp, vertical = 32.dp),
+            .background(Navy),
     ) {
+        TopSecurityBar(
+            accountName = call.callerName,
+            onBackClick = {
+                if (callState.phase == IncomingCallUiPhase.RINGING) onDecline() else onDismissEnded()
+            },
+            onHomeClick = {
+                if (callState.phase == IncomingCallUiPhase.RINGING) onDecline() else onDismissEnded()
+                onHome()
+            },
+        )
         Column(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .systemBarsPadding()
+                .padding(top = 58.dp)
+                .padding(horizontal = 24.dp, vertical = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
