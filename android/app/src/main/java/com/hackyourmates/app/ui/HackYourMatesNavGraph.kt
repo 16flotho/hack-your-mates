@@ -20,6 +20,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.hackyourmates.app.data.AppDeepLink
+import com.hackyourmates.app.ui.components.ReportedEmailAnimationScreen
 import com.hackyourmates.app.ui.screens.AttackScreen
 import com.hackyourmates.app.ui.screens.AuthHomeScreen
 import com.hackyourmates.app.ui.screens.BitesScreen
@@ -382,6 +383,15 @@ fun HackYourMatesAppRoot(
                 onAccept = viewModel::acceptIncomingCall,
                 onDecline = viewModel::declineIncomingCall,
                 onDismissEnded = viewModel::dismissEndedCall,
+            )
+        }
+
+        // Full-screen fish-jump celebration appears when a suspicious email report code succeeds
+        val reportedMsg = uiState.reportedAnimationMessage
+        if (reportedMsg != null) {
+            ReportedEmailAnimationScreen(
+                message = reportedMsg,
+                onContinue = viewModel::dismissReportedAnimation,
             )
         }
     }

@@ -108,6 +108,9 @@ data class AppUiState(
     val debriefState: DebriefState = DebriefState(),
     val isLoadingExercise: Boolean = false,
     val isRevealingExercise: Boolean = false,
+
+    // Suspicious email reported animation
+    val reportedAnimationMessage: String? = null,
 )
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
@@ -798,6 +801,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(
                             isLoading = false,
                             bannerMessage = res.message,
+                            reportedAnimationMessage = res.message.ifBlank {
+                                "Nice catch! You spotted the simulated phishing email."
+                            },
                         )
                     }
                     refreshPractice()
@@ -809,6 +815,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
         }
+    }
+
+    fun dismissReportedAnimation() {
+        _uiState.update { it.copy(reportedAnimationMessage = null) }
     }
 
     fun launchExercise(
