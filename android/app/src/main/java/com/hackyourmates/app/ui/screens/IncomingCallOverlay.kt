@@ -186,14 +186,14 @@ fun IncomingCallOverlay(
             // Caller avatar + status (hidden in fullscreen video mode; show only name)
             Column(
                 modifier = if (isVideoPlaying) {
-                    // Keep the face clear: text sits just above the hang-up button.
-                    Modifier.weight(1f).padding(bottom = 16.dp)
+                    // Keep the face, and above all the mouth, clear: name on top, captions at the bottom.
+                    Modifier.weight(1f).padding(top = 8.dp, bottom = 12.dp)
                 } else {
                     Modifier
                 },
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = if (isVideoPlaying) {
-                    Arrangement.spacedBy(8.dp, Alignment.Bottom)
+                    Arrangement.SpaceBetween
                 } else {
                     Arrangement.spacedBy(14.dp)
                 },
@@ -230,25 +230,27 @@ fun IncomingCallOverlay(
                     }
                 }
 
-                Text(
-                    text = call.callerName,
-                    color = White,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = if (isVideoPlaying) 22.sp else 32.sp,
-                )
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = call.callerName,
+                        color = White,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = if (isVideoPlaying) 18.sp else 32.sp,
+                    )
 
-                Text(
-                    text = when (callState.phase) {
-                        IncomingCallUiPhase.RINGING ->
-                            if (call.callType == "video") "Incoming video call..." else "Incoming call..."
-                        IncomingCallUiPhase.PLAYING ->
-                            if (call.callType == "video") "Connected · Video call" else "Connected · Voice playing"
-                        IncomingCallUiPhase.ENDED -> "Call ended · Check your inbox."
-                    },
-                    color = if (callState.phase == IncomingCallUiPhase.ENDED) Mint else BriefingSubtitle,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                    Text(
+                        text = when (callState.phase) {
+                            IncomingCallUiPhase.RINGING ->
+                                if (call.callType == "video") "Incoming video call..." else "Incoming call..."
+                            IncomingCallUiPhase.PLAYING ->
+                                if (call.callType == "video") "Connected · Video call" else "Connected · Voice playing"
+                            IncomingCallUiPhase.ENDED -> "Call ended · Check your inbox."
+                        },
+                        color = if (callState.phase == IncomingCallUiPhase.ENDED) Mint else BriefingSubtitle,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
 
                 // Voice waveform bars (non-video calls only)
                 if (callState.phase == IncomingCallUiPhase.PLAYING && !isVideoPlaying) {
@@ -278,19 +280,21 @@ fun IncomingCallOverlay(
                             .clip(RoundedCornerShape(10.dp))
                             .background(if (isVideoPlaying) Navy.copy(alpha = 0.85f) else White.copy(alpha = 0.09f))
                             .border(1.5.dp, White.copy(alpha = 0.2f), RoundedCornerShape(10.dp))
-                            .padding(16.dp),
+                            .padding(if (isVideoPlaying) 8.dp else 16.dp),
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = "LIVE CAPTIONS",
-                                style = MonoTextStyles.Pill,
-                                color = Mint,
-                            )
+                            if (!isVideoPlaying) {
+                                Text(
+                                    text = "LIVE CAPTIONS",
+                                    style = MonoTextStyles.Pill,
+                                    color = Mint,
+                                )
+                            }
                             Text(
                                 text = "\"${call.script}\"",
                                 color = White,
-                                fontSize = 16.sp,
-                                lineHeight = 23.sp,
+                                fontSize = if (isVideoPlaying) 13.sp else 16.sp,
+                                lineHeight = if (isVideoPlaying) 17.sp else 23.sp,
                             )
                         }
                     }
