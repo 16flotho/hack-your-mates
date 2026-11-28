@@ -1,0 +1,39 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "hackyourmates-backend",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-11-01",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "hackyourmates-db",
+      "database_id": "4bdcf02a-f7e1-4a5f-bd4d-9ff1c7ca93d2",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "MEDIA_KV",
+      "id": "9da3a6600d0241db976a7fed9148400b"
+    }
+  ],
+  "send_email": [
+    {
+      "name": "EMAIL"
+    }
+  ],
+  "routes": [
+    {
+      "pattern": "fish.unexcellent.com",
+      "custom_domain": true
+    }
+  ],
+  "vars": {
+    "APP_BASE_URL": "https://fish.unexcellent.com",
+    "EMAIL_FROM_ADDRESS": "it-support@fish.unexcellent.com",
+    "EMAIL_FROM_NAME": "Northbridge University IT Services",
+    "LLM_API_URL": "https://llm.hackatum.check24.de/api/v1/proxy/anthropic/auto/v1/messages",
+    "LLM_MODEL": "claude-haiku-5-5",
+    "DEMO_MODE": "1"
+  }
+}

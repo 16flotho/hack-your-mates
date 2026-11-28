@@ -1,0 +1,1196 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import app from "../src/index";
+import type { Env } from "../src/types";
+import { NodeSqliteD1Database } from "./d1-adapter";
+import { InMemoryKVNamespace, MockSendEmail } from "./mocks";
+
+const MIGRATION_SQL = readFileSync(
+  resolve(process.cwd(), "migrations/0001_init.sql"),
+  "utf8",
+);
+
+interface FetchCallRecord {
+  url: string;
+  method: string;
+  headers: Record<string, string>;
+  body: unknown;
+}
+
+function createTestEnv(overrides?: Partial<Env>) {
+  const db = new NodeSqliteD1Database(MIGRATION_SQL);
+  const kvStore = new InMemoryKVNamespace();
+  const mediaKv = kvStore as unknown as KVNamespace;
+  const email = new MockSendEmail();
+
+  const env: Env = {
+    DB: db,
+    MEDIA_KV: mediaKv,
+    EMAIL: email,
+    APP_BASE_URL: "http://10.0.2.2:8787",
+    EMAIL_FROM_ADDRESS: "it-support@northbridge-univ-verify.com",
+    EMAIL_FROM_NAME: "Northbridge University IT Services",
+    LLM_API_URL:
+      "https://llm.hackatum.check24.de/api/v1/proxy/anthropic/auto/v1/messages",
+    LLM_MODEL: "claude-haiku-5-5",
+    DEMO_MODE: "1",
+    DEMO_RESET_SECRET: "demo-reset-secret",
+    ELEVENLABS_API_KEY: "test-elevenlabs-key",
+    LLM_API_KEY: "test-llm-key",
+    ...overrides,
+  };
+
+  return { env, db, mediaKv, kvStore, email };
+}
+
+async function req(
+  env: Env,
+  path: string,
+  init: RequestInit = {},
+  token?: string,
+): Promise<Response> {
+  const headers = new Headers(init.headers);
+  if (token) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+  return app.fetch(new Request(`http://localhost${path}`, { ...init, headers }), env);
+}
+
+describe("HackYourMates Cloudflare Worker Backend", () => {
+  let fetchCalls: FetchCallRecord[] = [];
+  let deletedVoices: string[] = [];
+
+  beforeEach(() => {
+    fetchCalls = [];
+    deletedVoices = [];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        const method = init?.method ?? "GET";
+        const hdrs: Record<string, string> = {};
+        if (init?.headers) {
+          new Headers(init.headers).forEach((v, k) => {
+            hdrs[k.toLowerCase()] = v;
+          });
+        }
+        let parsedBody: unknown = init?.body ?? null;
+        if (typeof init?.body === "string") {
+          try {
+            parsedBody = JSON.parse(init.body);
+          } catch {
+            parsedBody = init.body;
+          }
+        }
+        fetchCalls.push({ url, method, headers: hdrs, body: parsedBody });
+
+        // Check24 Anthropic LLM proxy
+        if (url.includes("llm.hackatum.check24.de")) {
+          const bodyObj = (parsedBody ?? {}) as {
+            messages?: Array<{ content?: string }>;
+          };
+          const prompt = bodyObj.messages?.[0]?.content ?? "";
+          if (prompt.includes("structured security-training context")) {
+            return new Response(
+              JSON.stringify({
+                content: [
+                  {
+                    type: "text",
+                    text: '```json\n{"threat_context":"university data leak","trusted_senders":["university","student office","friends"],"recommended_scenario":"university-account-reverification","recommended_channels":["email","voice_call"],"summary":"Sam\'s university leaked student data; Sam wants to prepare friends for university-themed phishing."}\n```',
+                  },
+                ],
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            );
+          }
+          return new Response(
+            JSON.stringify({
+              content: [
+                {
+                  type: "text",
+                  text: "Hey Paul, it's Sam. Did you get that email from the uni about re-verifying our accounts? Can you check yours?",
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+
+        // ElevenLabs STT
+        if (url.includes("api.elevenlabs.io/v1/speech-to-text")) {
+          return new Response(
+            JSON.stringify({
+              text: "Our university had a big data leak and I want to prepare my friends.",
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+
+        // ElevenLabs Instant Voice Clone
+        if (url.includes("api.elevenlabs.io/v1/voices/add")) {
+          return new Response(
+            JSON.stringify({ voice_id: "cloned-sam-voice-123" }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+
+        // ElevenLabs Delete Voice
+        if (url.includes("api.elevenlabs.io/v1/voices/") && method === "DELETE") {
+          const voiceId = url.split("/voices/")[1] ?? "";
+          deletedVoices.push(voiceId);
+          return new Response(JSON.stringify({ status: "ok" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+
+        // ElevenLabs TTS
+        if (url.includes("api.elevenlabs.io/v1/text-to-speech/")) {
+          const fakeMp3 = new Uint8Array([0x49, 0x44, 0x33, 0x03, 0x00, 0x01]);
+          return new Response(fakeMp3, {
+            status: 200,
+            headers: { "Content-Type": "audio/mpeg" },
+          });
+        }
+
+        return new Response("Not Found", { status: 404 });
+      }),
+    );
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("Flow 1 & 2: Invite OG HTML, metadata, passwordless join, duplicate 409, and Paul login", async () => {
+    const { env } = createTestEnv();
+
+    const healthRes = await req(env, "/api/health");
+    expect(healthRes.status).toBe(200);
+    const health = (await healthRes.json()) as { ok: boolean; demoMode: boolean };
+    expect(health.ok).toBe(true);
+    expect(health.demoMode).toBe(true);
+
+    // Public OG invite HTML
+    const joinHtmlRes = await req(env, "/join/UNICREW");
+    expect(joinHtmlRes.status).toBe(200);
+    const html = await joinHtmlRes.text();
+    expect(html).toContain("Join Paul&#39;s group: Uni crew");
+    expect(html).toContain("hackyourmates://join/UNICREW");
+
+    // Expired invite HTML
+    const badJoinHtml = await req(env, "/join/EXPIRED99");
+    expect(badJoinHtml.status).toBe(404);
+    expect(await badJoinHtml.text()).toContain("This invite has expired");
+
+    // Assetlinks
+    const assetLinksRes = await req(env, "/.well-known/assetlinks.json");
+    expect(assetLinksRes.status).toBe(200);
+    const assetLinks = (await assetLinksRes.json()) as Array<{ relation: string[] }>;
+    expect(assetLinks[0]?.relation).toContain("delegate_permission/common.handle_all_urls");
+
+    // Invite metadata API
+    const inviteRes = await req(env, "/api/invites/UNICREW");
+    expect(inviteRes.status).toBe(200);
+    const invite = (await inviteRes.json()) as {
+      ownerName: string;
+      groupName: string;
+      memberCount: number;
+    };
+    expect(invite.ownerName).toBe("Paul");
+    expect(invite.groupName).toBe("Uni crew");
+    expect(invite.memberCount).toBe(5); // Paul + 4 simulated friends
+
+    // Sam joins without password
+    const joinRes = await req(env, "/api/join/UNICREW", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "Sam",
+        email: "sam@uni.example",
+        phone: "+491701234567",
+      }),
+    });
+    expect(joinRes.status).toBe(201);
+    const joined = (await joinRes.json()) as {
+      token: string;
+      account: { id: string; name: string; email: string; phone: string };
+    };
+    expect(joined.token).toBeTruthy();
+    expect(joined.account.name).toBe("Sam");
+
+    // Duplicate email returns 409
+    const dupRes = await req(env, "/api/join/UNICREW", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Sam 2", email: "SAM@uni.example" }),
+    });
+    expect(dupRes.status).toBe(409);
+
+    // Passwordless account cannot log in with password
+    const samLoginRes = await req(env, "/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "sam@uni.example", password: "!unusable!" }),
+    });
+    expect(samLoginRes.status).toBe(401);
+
+    // Paul logs in with demo password
+    const paulLoginRes = await req(env, "/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "paul@uni.example", password: "demo-paul" }),
+    });
+    expect(paulLoginRes.status).toBe(200);
+    const paulLogin = (await paulLoginRes.json()) as { token: string; account: { name: string } };
+    expect(paulLogin.token).toBeTruthy();
+    expect(paulLogin.account.name).toBe("Paul");
+  });
+
+  it("Flow 3 & 4: Consent toggles, voice delete, interview STT + Anthropic context + ElevenLabs clone + fallbacks", async () => {
+    const { env, kvStore } = createTestEnv();
+
+    const joinRes = await req(env, "/api/join/UNICREW", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Sam", email: "sam@uni.example" }),
+    });
+    const { token: samToken } = (await joinRes.json()) as { token: string };
+
+    // First test skipping voice consent -> clone is NEVER created
+    const skipVoiceConsent = await req(
+      env,
+      "/api/onboarding/consent",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          exerciseConsent: true,
+          voiceConsent: false,
+          textVersion: "v1-demo-2026-11",
+        }),
+      },
+      samToken,
+    );
+    expect(skipVoiceConsent.status).toBe(200);
+
+    // Upload audio answer via multipart
+    const form = new FormData();
+    form.append("questionIndex", "0");
+    form.append("question", "Why do you want to join Paul's group?");
+    form.append(
+      "audio",
+      new Blob([new Uint8Array([1, 2, 3, 4])], { type: "audio/webm" }),
+      "q0.webm",
+    );
+    const ansRes = await req(
+      env,
+      "/api/onboarding/interview/answer",
+      { method: "POST", body: form },
+      samToken,
+    );
+    expect(ansRes.status).toBe(200);
+    const ansData = (await ansRes.json()) as {
+      transcript: string;
+      audioR2Key: string;
+    };
+    expect(ansData.transcript).toContain("university had a big data leak");
+    expect(kvStore.store.has(ansData.audioR2Key)).toBe(true);
+
+    // Finish without voice consent -> skipped_no_consent
+    const finishNoConsent = await req(
+      env,
+      "/api/onboarding/interview/finish",
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" },
+      samToken,
+    );
+    expect(finishNoConsent.status).toBe(200);
+    const finishNoConsentData = (await finishNoConsent.json()) as {
+      context: { threat_context: string; recommended_scenario: string };
+      voiceClone: { status: string; voiceId: string | null };
+    };
+    expect(finishNoConsentData.context.threat_context).toBe("university data leak");
+    expect(finishNoConsentData.context.recommended_scenario).toBe(
+      "university-account-reverification",
+    );
+    expect(finishNoConsentData.voiceClone.status).toBe("skipped_no_consent");
+    expect(finishNoConsentData.voiceClone.voiceId).toBeNull();
+
+    // Verify Check24 Anthropic proxy headers & model
+    const llmCall = fetchCalls.find((c) => c.url.includes("llm.hackatum.check24.de"));
+    expect(llmCall).toBeDefined();
+    expect(llmCall?.headers["authorization"]).toBe("Bearer test-llm-key");
+    expect(llmCall?.headers["anthropic-version"]).toBe("2023-06-01");
+    expect((llmCall?.body as { model: string }).model).toBe("claude-haiku-5-5");
+
+    // Questions & TTS route
+    const qRes = await req(env, "/api/onboarding/interview/questions", {}, samToken);
+    expect(qRes.status).toBe(200);
+    const qData = (await qRes.json()) as {
+      ownerName: string;
+      questions: Array<{ text: string; ttsUrl: string }>;
+    };
+    expect(qData.ownerName).toBe("Paul");
+    expect(qData.questions[0]?.text).toContain("Paul's group");
+
+    const unauthTts = await req(env, qData.questions[0]!.ttsUrl);
+    expect(unauthTts.status).toBe(401);
+
+    const ttsCountBefore = fetchCalls.filter((c) =>
+      c.url.includes("/text-to-speech/"),
+    ).length;
+
+    const ttsRes = await req(env, qData.questions[0]!.ttsUrl, {}, samToken);
+    expect(ttsRes.status).toBe(200);
+    expect(ttsRes.headers.get("Content-Type")).toBe("audio/mpeg");
+    expect(ttsRes.headers.get("X-TTS-Cache")).toBe("MISS");
+
+    const ttsCachedRes = await req(env, qData.questions[0]!.ttsUrl, {}, samToken);
+    expect(ttsCachedRes.status).toBe(200);
+    expect(ttsCachedRes.headers.get("Content-Type")).toBe("audio/mpeg");
+    expect(ttsCachedRes.headers.get("X-TTS-Cache")).toBe("HIT");
+
+    const ttsCountAfter = fetchCalls.filter((c) =>
+      c.url.includes("/text-to-speech/"),
+    ).length;
+    expect(ttsCountAfter - ttsCountBefore).toBe(1);
+
+    // Now grant voice consent & finish interview -> creates ElevenLabs instant voice clone
+    const grantConsent = await req(
+      env,
+      "/api/onboarding/consent",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          exerciseConsent: true,
+          voiceConsent: true,
+          textVersion: "v1-demo-2026-11",
+        }),
+      },
+      samToken,
+    );
+    expect(grantConsent.status).toBe(200);
+
+    const finishWithConsent = await req(
+      env,
+      "/api/onboarding/interview/finish",
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" },
+      samToken,
+    );
+    const finishData = (await finishWithConsent.json()) as {
+      voiceClone: { status: string; voiceId: string };
+    };
+    expect(finishData.voiceClone.status).toBe("ready");
+    expect(finishData.voiceClone.voiceId).toBe("cloned-sam-voice-123");
+
+    // Revoke & delete voice clone
+    const delVoiceRes = await req(env, "/api/voice", { method: "DELETE" }, samToken);
+    expect(delVoiceRes.status).toBe(200);
+    const delVoiceData = (await delVoiceRes.json()) as { deletedClones: number };
+    expect(delVoiceData.deletedClones).toBe(1);
+    expect(deletedVoices).toContain("cloned-sam-voice-123");
+  });
+
+  it("LLM & TTS graceful fallback when API keys are unconfigured", async () => {
+    const { env } = createTestEnv({
+      LLM_API_KEY: "",
+      ELEVENLABS_API_KEY: "",
+    });
+
+    const joinRes = await req(env, "/api/join/UNICREW", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Sam", email: "sam@uni.example" }),
+    });
+    const { token: samToken } = (await joinRes.json()) as { token: string };
+
+    const ttsRes = await req(env, "/api/tts?text=Hello", {}, samToken);
+    expect(ttsRes.status).toBe(204);
+
+    // JSON text fallback for interview answer
+    const ansRes = await req(
+      env,
+      "/api/onboarding/interview/answer",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          questionIndex: 0,
+          text: "Our university leaked student data.",
+        }),
+      },
+      samToken,
+    );
+    expect(ansRes.status).toBe(200);
+
+    const finishRes = await req(
+      env,
+      "/api/onboarding/interview/finish",
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" },
+      samToken,
+    );
+    expect(finishRes.status).toBe(200);
+    const finishData = (await finishRes.json()) as {
+      context: { threat_context: string; recommended_scenario: string };
+    };
+    expect(finishData.context.threat_context).toBe("university data leak");
+    expect(finishData.context.recommended_scenario).toBe(
+      "university-account-reverification",
+    );
+  });
+
+  it("Flows 5, 6, 7, 8, 9, 11: Full end-to-end demo run + live bites + calls + debrief + report + reset", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-28T15:00:00Z"));
+
+    const { env, kvStore, email } = createTestEnv();
+
+    // 1. Sam joins
+    const joinRes = await req(env, "/api/join/UNICREW", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "Sam",
+        email: "sam@uni.example",
+        phone: "+491709998877",
+      }),
+    });
+    const { token: samToken } = (await joinRes.json()) as { token: string };
+
+    // 2. Paul logs in
+    const paulLoginRes = await req(env, "/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "paul@uni.example", password: "demo-paul" }),
+    });
+    const { token: paulToken } = (await paulLoginRes.json()) as { token: string };
+
+    // 3. Sam grants both consents, records interview answer, finishes -> clone ready
+    await req(
+      env,
+      "/api/onboarding/consent",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ exerciseConsent: true, voiceConsent: true }),
+      },
+      samToken,
+    );
+    const form = new FormData();
+    form.append("questionIndex", "0");
+    form.append(
+      "audio",
+      new Blob([new Uint8Array([1, 2, 3, 4, 5])], { type: "audio/mp4" }),
+      "q0.m4a",
+    );
+    await req(
+      env,
+      "/api/onboarding/interview/answer",
+      { method: "POST", body: form },
+      samToken,
+    );
+    await req(
+      env,
+      "/api/onboarding/interview/finish",
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" },
+      samToken,
+    );
+
+    // 4. Flow 5: MOD 01 locked MSN 02 -> complete MOD 01 -> MSN 02 unlocks
+    const learnBefore = (await (
+      await req(env, "/api/learn", {}, samToken)
+    ).json()) as {
+      mod01Completed: boolean;
+      msn02Unlocked: boolean;
+      demoPath: Array<{ slug: string; locked: boolean }>;
+    };
+    expect(learnBefore.mod01Completed).toBe(false);
+    expect(learnBefore.msn02Unlocked).toBe(false);
+    expect(learnBefore.demoPath.find((l) => l.slug === "msn-02-hack-mates")?.locked).toBe(
+      true,
+    );
+
+    const lockedComplete = await req(
+      env,
+      "/api/learn/msn-02-hack-mates/complete",
+      { method: "POST" },
+      samToken,
+    );
+    expect(lockedComplete.status).toBe(403);
+
+    const mod01Complete = await req(
+      env,
+      "/api/learn/mod-01-spot-phishing/complete",
+      { method: "POST" },
+      samToken,
+    );
+    expect(mod01Complete.status).toBe(200);
+    const learnAfter = (await mod01Complete.json()) as {
+      mod01Completed: boolean;
+      msn02Unlocked: boolean;
+      badges: Array<{ id: string; earned: boolean }>;
+    };
+    expect(learnAfter.mod01Completed).toBe(true);
+    expect(learnAfter.msn02Unlocked).toBe(true);
+    expect(learnAfter.badges.find((b) => b.id === "first_module")?.earned).toBe(true);
+    expect(learnAfter.badges.find((b) => b.id === "voice_ready")?.earned).toBe(true);
+
+    // 5. Flow 6: Launch exercise (Email + Voice Call)
+    // Even if EMAIL.send throws in local dev, exercise & call still succeed!
+    email.shouldThrowError = "Unverified local domain";
+    const launchRes = await req(
+      env,
+      "/api/exercises",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          scenario: "university-account-reverification",
+          channels: ["email", "voice_call"],
+        }),
+      },
+      samToken,
+    );
+    expect(launchRes.status).toBe(201);
+    const launchData = (await launchRes.json()) as {
+      exercise: { id: string };
+      callCreatedCount: number;
+      recipients: Array<{
+        name: string;
+        isSimulated: boolean;
+        token: string;
+        reportCode: string;
+        deliveryStatus: string;
+        callStatus: string | null;
+      }>;
+    };
+    expect(launchData.callCreatedCount).toBe(1);
+    expect(launchData.recipients).toHaveLength(5);
+    const paulRecipient = launchData.recipients.find((r) => r.name === "Paul")!;
+    expect(paulRecipient.deliveryStatus).toBe("local_simulated");
+    expect(paulRecipient.callStatus).toBe("pending");
+
+    // Now test normal EMAIL.send path as well
+    email.shouldThrowError = null;
+
+    // 6. Flow 9: Live bites progression: 0/5 -> +6s Maya (1/5) -> +10s Leo (spotted=1)
+    // Paul cannot read Sam's live pending results
+    const paulLiveForbidden = await req(
+      env,
+      `/api/results/${launchData.exercise.id}/live`,
+      {},
+      paulToken,
+    );
+    expect(paulLiveForbidden.status).toBe(403);
+
+    const live0 = (await (
+      await req(env, `/api/results/${launchData.exercise.id}/live`, {}, samToken)
+    ).json()) as {
+      totalCount: number;
+      fellCount: number;
+      spottedCount: number;
+      pendingCount: number;
+      headline: string;
+    };
+    expect(live0.totalCount).toBe(5);
+    expect(live0.fellCount).toBe(0);
+    expect(live0.pendingCount).toBe(5);
+    expect(live0.headline).toBe("0 of 5 friends fell for it");
+
+    // Advance +6 seconds -> Maya falls
+    vi.advanceTimersByTime(6_000);
+    const live6s = (await (
+      await req(env, `/api/results/${launchData.exercise.id}/live`, {}, samToken)
+    ).json()) as typeof live0;
+    expect(live6s.fellCount).toBe(1);
+    expect(live6s.spottedCount).toBe(0);
+    expect(live6s.headline).toBe("1 of 5 friends fell for it");
+
+    // Advance +4 more seconds (+10s total) -> Leo reports
+    vi.advanceTimersByTime(4_000);
+    const live10s = (await (
+      await req(env, `/api/results/${launchData.exercise.id}/live`, {}, samToken)
+    ).json()) as typeof live0;
+    expect(live10s.fellCount).toBe(1);
+    expect(live10s.spottedCount).toBe(1);
+    expect(live10s.pendingCount).toBe(3);
+
+    // 7. Flow 7: Paul receives incoming call, streams R2 audio, answers call
+    const pendingCallRes = await req(env, "/api/calls/pending", {}, paulToken);
+    expect(pendingCallRes.status).toBe(200);
+    const pendingCallData = (await pendingCallRes.json()) as {
+      call: {
+        id: string;
+        callerName: string;
+        script: string;
+        hasAudio: boolean;
+        audioUrl: string;
+      } | null;
+    };
+    expect(pendingCallData.call).not.toBeNull();
+    expect(pendingCallData.call?.callerName).toBe("Sam");
+    expect(pendingCallData.call?.hasAudio).toBe(true);
+
+    // Sam cannot fetch Paul's call audio
+    const samAudioForbidden = await req(
+      env,
+      pendingCallData.call!.audioUrl,
+      {},
+      samToken,
+    );
+    expect(samAudioForbidden.status).toBe(403);
+
+    // Paul streams MP3 audio from R2
+    const paulAudioRes = await req(
+      env,
+      pendingCallData.call!.audioUrl,
+      {},
+      paulToken,
+    );
+    expect(paulAudioRes.status).toBe(200);
+    expect(paulAudioRes.headers.get("Content-Type")).toBe("audio/mpeg");
+    expect((await paulAudioRes.arrayBuffer()).byteLength).toBeGreaterThan(0);
+
+    // Paul answers call
+    const answerRes = await req(
+      env,
+      `/api/calls/${pendingCallData.call!.id}/answer`,
+      { method: "POST" },
+      paulToken,
+    );
+    expect(answerRes.status).toBe(200);
+
+    const pendingAfterAnswer = (await (
+      await req(env, "/api/calls/pending", {}, paulToken)
+    ).json()) as { call: unknown };
+    expect(pendingAfterAnswer.call).toBeNull();
+
+    // 8. Flow 8: Paul opens email link -> HTML deep link + API reveal + red-flag debrief
+    const exerciseHtmlRes = await req(env, `/exercise/${paulRecipient.token}`);
+    expect(exerciseHtmlRes.status).toBe(200);
+    expect(await exerciseHtmlRes.text()).toContain(
+      `hackyourmates://exercise/${paulRecipient.token}`,
+    );
+
+    const exerciseGetRes = await req(env, `/api/exercise/${paulRecipient.token}`);
+    expect(exerciseGetRes.status).toBe(200);
+    const exerciseGet = (await exerciseGetRes.json()) as {
+      launcherName: string;
+      redFlags: Array<{ region: string }>;
+      debrief: { cards: Array<{ trick: string }> };
+    };
+    expect(exerciseGet.launcherName).toBe("Sam");
+    expect(exerciseGet.redFlags).toHaveLength(3);
+    expect(exerciseGet.debrief.cards).toHaveLength(3);
+
+    // Reveal records clicked -> Sam gets +1 launcher point -> live bites is now 2 of 5!
+    const revealRes = await req(
+      env,
+      `/api/exercise/${paulRecipient.token}/reveal`,
+      { method: "POST" },
+    );
+    expect(revealRes.status).toBe(200);
+    const revealData = (await revealRes.json()) as {
+      outcome: string;
+      launcherPointAwarded: boolean;
+      unlockedLessonSlug: string;
+    };
+    expect(revealData.outcome).toBe("clicked");
+    expect(revealData.launcherPointAwarded).toBe(true);
+    expect(revealData.unlockedLessonSlug).toBe("calls-from-friends");
+
+    const liveAfterPaulClick = (await (
+      await req(env, `/api/results/${launchData.exercise.id}/live`, {}, samToken)
+    ).json()) as typeof live0;
+    expect(liveAfterPaulClick.fellCount).toBe(2);
+    expect(liveAfterPaulClick.headline).toBe("2 of 5 friends fell for it");
+
+    // Debrief red-flag taps
+    const normalTap = await req(env, `/api/exercise/${paulRecipient.token}/flag`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ region: "greeting" }),
+    });
+    expect(normalTap.status).toBe(200);
+    const normalTapData = (await normalTap.json()) as {
+      isRedFlag: boolean;
+      reason: string;
+      foundCount: number;
+    };
+    expect(normalTapData.isRedFlag).toBe(false);
+    expect(normalTapData.reason).toBe("That one is normal. Keep looking.");
+    expect(normalTapData.foundCount).toBe(0);
+
+    const flag1 = (await (
+      await req(env, `/api/exercise/${paulRecipient.token}/flag`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ region: "sender" }),
+      })
+    ).json()) as { isRedFlag: boolean; foundCount: number; canAdvance: boolean };
+    expect(flag1.isRedFlag).toBe(true);
+    expect(flag1.foundCount).toBe(1);
+    expect(flag1.canAdvance).toBe(false);
+
+    const flag2 = (await (
+      await req(env, `/api/exercise/${paulRecipient.token}/flag`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ region: "urgency" }),
+      })
+    ).json()) as { isRedFlag: boolean; foundCount: number; canAdvance: boolean };
+    expect(flag2.isRedFlag).toBe(true);
+    expect(flag2.foundCount).toBe(2);
+    expect(flag2.canAdvance).toBe(true);
+
+    // Reporting after clicking does NOT award spotting point
+    const lateReport = (await (
+      await req(
+        env,
+        "/api/reports",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reportCode: paulRecipient.reportCode }),
+        },
+        paulToken,
+      )
+    ).json()) as { outcome: string; spottingPointAwarded: boolean };
+    expect(lateReport.outcome).toBe("clicked");
+    expect(lateReport.spottingPointAwarded).toBe(false);
+
+    // 9. Second exercise: Paul reports via reportCode BEFORE reveal -> +1 spotting point
+    const launch2 = (await (
+      await req(
+        env,
+        "/api/exercises",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            scenario: "university-account-reverification",
+            channels: ["email", "voice_call"],
+          }),
+        },
+        samToken,
+      )
+    ).json()) as typeof launchData;
+    expect(email.sentMessages).toHaveLength(1);
+    const paul2 = launch2.recipients.find((r) => r.name === "Paul")!;
+
+    const timelyReport = (await (
+      await req(
+        env,
+        "/api/reports",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reportCode: paul2.reportCode }),
+        },
+        paulToken,
+      )
+    ).json()) as { outcome: string; spottingPointAwarded: boolean };
+    expect(timelyReport.outcome).toBe("reported");
+    expect(timelyReport.spottingPointAwarded).toBe(true);
+
+    // Paul's pending second call can be declined or expired after 60s
+    const call2Pending = (await (
+      await req(env, "/api/calls/pending", {}, paulToken)
+    ).json()) as { call: { id: string } };
+    expect(call2Pending.call).not.toBeNull();
+    const declineRes = await req(
+      env,
+      `/api/calls/${call2Pending.call.id}/decline`,
+      { method: "POST" },
+      paulToken,
+    );
+    expect(declineRes.status).toBe(200);
+
+    // Check practice ranking & test run privacy
+    const testRunRes = await req(
+      env,
+      "/api/exercises",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          isTestRun: true,
+          channels: ["email"],
+        }),
+      },
+      samToken,
+    );
+    expect(testRunRes.status).toBe(201);
+    const testRunData = (await testRunRes.json()) as {
+      recipients: Array<{ reportCode: string }>;
+    };
+    const testReport = (await (
+      await req(
+        env,
+        "/api/reports",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reportCode: testRunData.recipients[0]!.reportCode }),
+        },
+        samToken,
+      )
+    ).json()) as { spottingPointAwarded: boolean };
+    expect(testReport.spottingPointAwarded).toBe(false);
+
+    const practicePaul = (await (
+      await req(env, "/api/practice", {}, paulToken)
+    ).json()) as {
+      attackLog: Array<{ isTestRun: boolean }>;
+      ranking: Array<{ name: string; spottingPoints: number; launcherPoints: number }>;
+    };
+    expect(practicePaul.attackLog.some((e) => e.isTestRun)).toBe(false);
+    const samRank = practicePaul.ranking.find((r) => r.name === "Sam")!;
+    expect(samRank.launcherPoints).toBe(2); // Paul + Maya
+
+    // 10. Flow 11: Demo reset rejects bad secret, succeeds with right secret
+    const badReset = await req(env, "/api/demo/reset", {
+      method: "POST",
+      headers: { "X-Demo-Reset-Secret": "wrong" },
+    });
+    expect(badReset.status).toBe(403);
+
+    const resetRes = await req(env, "/api/demo/reset", {
+      method: "POST",
+      headers: { "X-Demo-Reset-Secret": "demo-reset-secret" },
+    });
+    expect(resetRes.status).toBe(200);
+    const resetData = (await resetRes.json()) as {
+      ok: boolean;
+      deletedAccounts: number;
+      deletedClones: number;
+      deletedExercises: number;
+      inviteCode: string;
+    };
+    expect(resetData.ok).toBe(true);
+    expect(resetData.deletedAccounts).toBe(1);
+    expect(resetData.deletedClones).toBe(1);
+    expect(resetData.deletedExercises).toBe(3);
+    expect(resetData.inviteCode).toBe("UNICREW");
+    expect(deletedVoices).toContain("cloned-sam-voice-123");
+    expect(kvStore.store.size).toBe(0);
+
+    // Sam's session is gone, Paul's group & 4 simulated friends remain
+    const samMeAfterReset = await req(env, "/api/me", {}, samToken);
+    expect(samMeAfterReset.status).toBe(401);
+
+    const inviteAfterReset = (await (
+      await req(env, "/api/invites/UNICREW")
+    ).json()) as { memberCount: number };
+    expect(inviteAfterReset.memberCount).toBe(5);
+  });
+
+  it("Call expires as missed after 60 seconds", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-28T15:00:00Z"));
+    const { env } = createTestEnv();
+
+    const { token: samToken } = (await (
+      await req(env, "/api/join/UNICREW", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "Sam", email: "sam@uni.example" }),
+      })
+    ).json()) as { token: string };
+
+    const { token: paulToken } = (await (
+      await req(env, "/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "paul@uni.example", password: "demo-paul" }),
+      })
+    ).json()) as { token: string };
+
+    await req(
+      env,
+      "/api/onboarding/consent",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ exerciseConsent: true, voiceConsent: true }),
+      },
+      samToken,
+    );
+
+    await req(
+      env,
+      "/api/exercises",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ channels: ["email", "voice_call"] }),
+      },
+      samToken,
+    );
+
+    // Advance 61 seconds
+    vi.advanceTimersByTime(61_000);
+    const pendingRes = await req(env, "/api/calls/pending", {}, paulToken);
+    const pendingData = (await pendingRes.json()) as { call: unknown };
+    expect(pendingData.call).toBeNull();
+  });
+
+  it("Android DTO compatibility: /api/me, /api/groups, /api/groups/join, textAnswer, targetIds, regionId, code", async () => {
+    const { env } = createTestEnv();
+
+    const { token: paulToken } = (await (
+      await req(env, "/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "paul@uni.example", password: "demo-paul" }),
+      })
+    ).json()) as { token: string };
+
+    // Create a new group
+    const createGroupRes = await req(
+      env,
+      "/api/groups",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "Lab Mates", description: "Security lab" }),
+      },
+      paulToken,
+    );
+    expect(createGroupRes.status).toBe(201);
+    const createdGroup = (await createGroupRes.json()) as {
+      id: string;
+      name: string;
+      inviteCode: string;
+    };
+    expect(createdGroup.name).toBe("Lab Mates");
+    expect(createdGroup.inviteCode).toBeTruthy();
+
+    // Sam joins UNICREW, submits textAnswer multipart, and joins Lab Mates
+    const { token: samToken, account: samAcc } = (await (
+      await req(env, "/api/join/UNICREW", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "Sam", email: "sam@uni.example" }),
+      })
+    ).json()) as { token: string; account: { id: string } };
+    expect(samAcc.id).toBeTruthy();
+
+    const joinLabRes = await req(
+      env,
+      "/api/groups/join",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ inviteCode: createdGroup.inviteCode }),
+      },
+      samToken,
+    );
+    expect(joinLabRes.status).toBe(200);
+    const joinedLab = (await joinLabRes.json()) as { id: string; name: string };
+    expect(joinedLab.id).toBe(createdGroup.id);
+
+    const meRes = await req(env, "/api/me", {}, samToken);
+    expect(meRes.status).toBe(200);
+    const me = (await meRes.json()) as {
+      id: string;
+      hasVoiceClone: boolean;
+      groups: Array<{ id: string }>;
+    };
+    expect(me.id).toBe(samAcc.id);
+    expect(me.hasVoiceClone).toBe(false);
+    expect(me.groups.length).toBe(2);
+
+    const form = new FormData();
+    form.append("questionIndex", "0");
+    form.append("textAnswer", "University leak worried our group");
+    const ansRes = await req(
+      env,
+      "/api/onboarding/interview/answer",
+      { method: "POST", body: form },
+      samToken,
+    );
+    expect(ansRes.status).toBe(200);
+    const ans = (await ansRes.json()) as { transcript: string; completed: boolean };
+    expect(ans.transcript).toBe("University leak worried our group");
+    expect(ans.completed).toBe(false);
+
+    // Launch targeting Paul specifically via targetIds
+    const launchRes = await req(
+      env,
+      "/api/exercises",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          channels: ["email"],
+          targetIds: ["acc-paul"],
+        }),
+      },
+      samToken,
+    );
+    expect(launchRes.status).toBe(201);
+    const launchData = (await launchRes.json()) as {
+      exerciseId: string;
+      recipientCount: number;
+      recipients: Array<{ token: string; reportCode: string }>;
+    };
+    expect(launchData.recipientCount).toBe(1);
+
+    const flagRes = await req(
+      env,
+      `/api/exercise/${launchData.recipients[0]!.token}/flag`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ regionId: "link" }),
+      },
+    );
+    expect(flagRes.status).toBe(200);
+    const flagData = (await flagRes.json()) as {
+      regionId: string;
+      isRedFlag: boolean;
+      foundFlagIds: string[];
+    };
+    expect(flagData.regionId).toBe("link");
+    expect(flagData.isRedFlag).toBe(true);
+    expect(flagData.foundFlagIds).toContain("link");
+
+    const reportRes = await req(
+      env,
+      "/api/reports",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: launchData.recipients[0]!.reportCode }),
+      },
+      paulToken,
+    );
+    expect(reportRes.status).toBe(200);
+    const reportData = (await reportRes.json()) as {
+      status: string;
+      pointsAwarded: number;
+    };
+    expect(reportData.status).toBe("reported");
+    expect(reportData.pointsAwarded).toBe(1);
+  });
+
+  it("Call TTS caching: repeated call launches reuse cached audio & script across demo resets for Paul", async () => {
+    const { env, kvStore } = createTestEnv();
+
+    const joinRes = await req(env, "/api/join/UNICREW", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Sam", email: "sam@uni.example" }),
+    });
+    const { token: samToken } = (await joinRes.json()) as { token: string };
+
+    const paulLoginRes = await req(env, "/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "paul@uni.example", password: "demo-paul" }),
+    });
+    const { token: paulToken } = (await paulLoginRes.json()) as { token: string };
+
+    // Give Paul a voice clone + consent and launch twice on Sam
+    await req(
+      env,
+      "/api/onboarding/consent",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ exerciseConsent: true, voiceConsent: true }),
+      },
+      paulToken,
+    );
+    await req(
+      env,
+      "/api/onboarding/consent",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ exerciseConsent: true, voiceConsent: false }),
+      },
+      samToken,
+    );
+
+    const form = new FormData();
+    form.append("questionIndex", "0");
+    form.append(
+      "audio",
+      new Blob([new Uint8Array([9, 8, 7])], { type: "audio/mp4" }),
+      "paul.m4a",
+    );
+    await req(
+      env,
+      "/api/onboarding/interview/answer",
+      { method: "POST", body: form },
+      paulToken,
+    );
+    await req(
+      env,
+      "/api/onboarding/interview/finish",
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" },
+      paulToken,
+    );
+
+    const ttsBefore = fetchCalls.filter((c) => c.url.includes("/text-to-speech/")).length;
+    const first = await req(
+      env,
+      "/api/exercises",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          scenario: "university-account-reverification",
+          channels: ["email", "voice_call"],
+          targetIds: [
+            (
+              (await (await req(env, "/api/me", {}, samToken)).json()) as {
+                id: string;
+              }
+            ).id,
+          ],
+        }),
+      },
+      paulToken,
+    );
+    expect(first.status).toBe(201);
+    const ttsAfterFirst = fetchCalls.filter((c) => c.url.includes("/text-to-speech/")).length;
+    expect(ttsAfterFirst - ttsBefore).toBe(1);
+
+    const samId = (
+      (await (await req(env, "/api/me", {}, samToken)).json()) as { id: string }
+    ).id;
+    const second = await req(
+      env,
+      "/api/exercises",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          scenario: "university-account-reverification",
+          channels: ["email", "voice_call"],
+          targetIds: [samId],
+        }),
+      },
+      paulToken,
+    );
+    expect(second.status).toBe(201);
+    const ttsAfterSecond = fetchCalls.filter((c) => c.url.includes("/text-to-speech/")).length;
+    expect(ttsAfterSecond).toBe(ttsAfterFirst);
+
+    // Demo reset keeps Paul's cached call audio intact
+    await req(env, "/api/demo/reset", {
+      method: "POST",
+      headers: { "X-Demo-Reset-Secret": "demo-reset-secret" },
+    });
+    expect(
+      Array.from(kvStore.store.keys()).some((k) => k.startsWith("call-tts-cache/")),
+    ).toBe(true);
+  });
+});

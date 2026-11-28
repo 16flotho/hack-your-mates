@@ -1,0 +1,6 @@
+# Local secrets for `wrangler dev` (copy to `.dev.vars` and fill in real keys; never commit `.dev.vars`)
+LLM_API_KEY=""
+ELEVENLABS_API_KEY=""
+DEMO_RESET_SECRET="demo-reset-secret"
+EMAIL_FROM_ADDRESS="it-support@northbridge-univ-verify.com"
+APP_BASE_URL="http://10.0.2.2:8787"

@@ -1,0 +1,262 @@
+import { generateId, hashPassword, nowMs, safeJsonParse } from "./crypto";
+import { deleteVoice } from "./elevenlabs";
+import { deleteMedia } from "./media";
+import type { InterviewAnswerItem } from "./types";
+
+export const DEMO_PAUL_EMAIL = "paul@uni.example";
+export const DEMO_PAUL_PASSWORD = "demo-paul";
+export const DEMO_GROUP_NAME = "Uni crew";
+export const DEMO_INVITE_CODE = "UNICREW";
+
+const SIMULATED_FRIENDS = [
+  { id: "sim-maya", name: "Maya Lind", email: "maya@sim.hackyourmates.local" },
+  { id: "sim-leo", name: "Leo Becker", email: "leo@sim.hackyourmates.local" },
+  { id: "sim-nina", name: "Nina Patel", email: "nina@sim.hackyourmates.local" },
+  { id: "sim-jonas", name: "Jonas Weber", email: "jonas@sim.hackyourmates.local" },
+] as const;
+
+export async function ensureDemoSeeded(db: D1Database): Promise<{
+  paulId: string;
+  groupId: string;
+}> {
+  const now = nowMs();
+
+  let paul = await db
+    .prepare("SELECT id, password_hash FROM accounts WHERE email = ?")
+    .bind(DEMO_PAUL_EMAIL)
+    .first<{ id: string; password_hash: string | null }>();
+
+  let paulId: string;
+  if (!paul) {
+    paulId = "acc-paul";
+    const passwordHash = await hashPassword(DEMO_PAUL_PASSWORD);
+    await db
+      .prepare(
+        `INSERT INTO accounts (id, name, email, phone, password_hash, is_simulated, created_at)
+         VALUES (?, ?, ?, ?, ?, 0, ?)`,
+      )
+      .bind(paulId, "Paul", DEMO_PAUL_EMAIL, "+491700000001", passwordHash, now)
+      .run();
+  } else {
+    paulId = paul.id;
+    if (!paul.password_hash) {
+      const passwordHash = await hashPassword(DEMO_PAUL_PASSWORD);
+      await db
+        .prepare("UPDATE accounts SET password_hash = ? WHERE id = ?")
+        .bind(passwordHash, paulId)
+        .run();
+    }
+  }
+
+  let group = await db
+    .prepare("SELECT id FROM groups WHERE invite_code = ?")
+    .bind(DEMO_INVITE_CODE)
+    .first<{ id: string }>();
+
+  let groupId: string;
+  if (!group) {
+    groupId = "grp-unicrew";
+    await db
+      .prepare(
+        `INSERT INTO groups (id, name, description, invite_code, owner_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        groupId,
+        DEMO_GROUP_NAME,
+        "Northbridge University friends practicing against leaked-data phishing and cloned calls.",
+        DEMO_INVITE_CODE,
+        paulId,
+        now,
+      )
+      .run();
+  } else {
+    groupId = group.id;
+  }
+
+  await db
+    .prepare(
+      `INSERT INTO group_memberships (account_id, group_id, joined_at, exercise_consented_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(account_id, group_id) DO UPDATE SET exercise_consented_at = COALESCE(group_memberships.exercise_consented_at, excluded.exercise_consented_at)`,
+    )
+    .bind(paulId, groupId, now, now)
+    .run();
+
+  for (const friend of SIMULATED_FRIENDS) {
+    await db
+      .prepare(
+        `INSERT INTO accounts (id, name, email, phone, password_hash, is_simulated, created_at)
+         VALUES (?, ?, ?, NULL, '!unusable!', 1, ?)
+         ON CONFLICT(email) DO UPDATE SET name = excluded.name, is_simulated = 1`,
+      )
+      .bind(friend.id, friend.name, friend.email, now)
+      .run();
+
+    const stored = await db
+      .prepare("SELECT id FROM accounts WHERE email = ?")
+      .bind(friend.email)
+      .first<{ id: string }>();
+    const friendId = stored?.id ?? friend.id;
+
+    await db
+      .prepare(
+        `INSERT INTO group_memberships (account_id, group_id, joined_at, exercise_consented_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(account_id, group_id) DO UPDATE SET exercise_consented_at = COALESCE(group_memberships.exercise_consented_at, excluded.exercise_consented_at)`,
+      )
+      .bind(friendId, groupId, now, now)
+      .run();
+  }
+
+  return { paulId, groupId };
+}
+
+export interface DemoResetReport {
+  deletedAccounts: number;
+  deletedClones: number;
+  deletedExercises: number;
+  deletedAudioObjects: number;
+  paulId: string;
+  groupId: string;
+  inviteCode: string;
+}
+
+export async function resetDemoState(
+  db: D1Database,
+  mediaKv: KVNamespace,
+  elevenLabsApiKey: string | undefined,
+): Promise<DemoResetReport> {
+  // 1. Identify non-Paul real users (e.g., Sam) before deleting rows
+  const nonPaulAccounts = await db
+    .prepare(
+      "SELECT id FROM accounts WHERE is_simulated = 0 AND LOWER(email) != LOWER(?)",
+    )
+    .bind(DEMO_PAUL_EMAIL)
+    .all<{ id: string }>();
+
+  const nonPaulIds = nonPaulAccounts.results.map((r) => r.id);
+
+  // 2. Delete remote ElevenLabs voice clones for non-Paul users
+  let deletedClones = 0;
+  const activeClones = await db
+    .prepare(
+      `SELECT vc.id, vc.account_id, vc.voice_id
+       FROM voice_clones vc
+       JOIN accounts a ON a.id = vc.account_id
+       WHERE vc.deleted_at IS NULL AND a.is_simulated = 0 AND LOWER(a.email) != LOWER(?)`,
+    )
+    .bind(DEMO_PAUL_EMAIL)
+    .all<{ id: string; account_id: string; voice_id: string }>();
+
+  for (const clone of activeClones.results) {
+    if (clone.voice_id && !clone.voice_id.startsWith("local-")) {
+      await deleteVoice(elevenLabsApiKey, clone.voice_id);
+    }
+    deletedClones += 1;
+  }
+
+  // 3. Collect non-cached audio keys to remove (and cached call keys belonging to deleted non-Paul clones)
+  const r2Keys = new Set<string>();
+  const allCalls = await db
+    .prepare("SELECT audio_r2_key FROM calls WHERE audio_r2_key IS NOT NULL")
+    .all<{ audio_r2_key: string }>();
+  for (const row of allCalls.results) {
+    if (row.audio_r2_key && !row.audio_r2_key.startsWith("call-tts-cache/")) {
+      r2Keys.add(row.audio_r2_key);
+    }
+  }
+
+  for (const clone of activeClones.results) {
+    if (!clone.voice_id) continue;
+    try {
+      const listed = await mediaKv.list({ prefix: `call-tts-cache/${clone.voice_id}/` });
+      for (const k of listed.keys) {
+        r2Keys.add(k.name);
+      }
+    } catch {
+      // Ignore list failure during reset
+    }
+  }
+
+  if (nonPaulIds.length > 0) {
+    const allInterviews = await db
+      .prepare("SELECT account_id, answers_json FROM interviews")
+      .all<{ account_id: string; answers_json: string }>();
+    const nonPaulSet = new Set(nonPaulIds);
+    for (const row of allInterviews.results) {
+      if (!nonPaulSet.has(row.account_id)) continue;
+      const items = safeJsonParse<InterviewAnswerItem[]>(row.answers_json, []);
+      for (const item of items) {
+        if (item.audioR2Key) r2Keys.add(item.audioR2Key);
+      }
+    }
+  }
+
+  let deletedAudioObjects = 0;
+  for (const key of r2Keys) {
+    try {
+      await deleteMedia(mediaKv, key);
+      deletedAudioObjects += 1;
+    } catch (err) {
+      console.warn(`Failed to delete media key ${key} during demo reset:`, err);
+    }
+  }
+
+  // 4. Clear all exercise messages, calls, exercises
+  const existingExercises = await db
+    .prepare("SELECT COUNT(*) as cnt FROM exercises")
+    .first<{ cnt: number }>();
+  const deletedExercises = existingExercises?.cnt ?? 0;
+
+  await db.batch([
+    db.prepare("DELETE FROM calls"),
+    db.prepare("DELETE FROM exercise_messages"),
+    db.prepare("DELETE FROM exercises"),
+  ]);
+
+  // 5. Delete non-Paul real user data
+  for (const accountId of nonPaulIds) {
+    await db.batch([
+      db.prepare("DELETE FROM sessions WHERE account_id = ?").bind(accountId),
+      db.prepare("DELETE FROM group_memberships WHERE account_id = ?").bind(accountId),
+      db.prepare("DELETE FROM voice_consents WHERE account_id = ?").bind(accountId),
+      db.prepare("DELETE FROM interviews WHERE account_id = ?").bind(accountId),
+      db.prepare("DELETE FROM voice_clones WHERE account_id = ?").bind(accountId),
+      db.prepare("DELETE FROM lesson_completions WHERE account_id = ?").bind(accountId),
+      db.prepare("DELETE FROM accounts WHERE id = ?").bind(accountId),
+    ]);
+  }
+
+  // Also ensure no stale groups owned by deleted users remain
+  await db
+    .prepare("DELETE FROM groups WHERE invite_code != ? AND owner_id NOT IN (SELECT id FROM accounts)")
+    .bind(DEMO_INVITE_CODE)
+    .run();
+
+  // 6. Re-seed Paul + Uni crew + 4 simulated friends
+  const seeded = await ensureDemoSeeded(db);
+
+  // Ensure Paul's consent is active and clean
+  const now = nowMs();
+  await db
+    .prepare(
+      "UPDATE group_memberships SET exercise_consented_at = COALESCE(exercise_consented_at, ?) WHERE account_id = ? AND group_id = ?",
+    )
+    .bind(now, seeded.paulId, seeded.groupId)
+    .run();
+
+  return {
+    deletedAccounts: nonPaulIds.length,
+    deletedClones,
+    deletedExercises,
+    deletedAudioObjects,
+    paulId: seeded.paulId,
+    groupId: seeded.groupId,
+    inviteCode: DEMO_INVITE_CODE,
+  };
+}
+
+export function createDemoSessionId(): string {
+  return generateId();
+}
