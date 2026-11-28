@@ -1,5 +1,7 @@
 package com.hackyourmates.app.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -19,18 +21,25 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
 import com.hackyourmates.app.ui.AppUiState
 import com.hackyourmates.app.ui.components.ArrowRightIcon
 import com.hackyourmates.app.ui.components.DotGridBackground
 import com.hackyourmates.app.ui.components.MicIcon
 import com.hackyourmates.app.ui.components.OffsetShadowCard
 import com.hackyourmates.app.ui.components.SecurityButton
+import com.hackyourmates.app.ui.components.SecurityButtonVariant
 import com.hackyourmates.app.ui.components.ShieldIcon
 import com.hackyourmates.app.ui.components.StatusPill
 import com.hackyourmates.app.ui.components.StatusPillKind
@@ -44,11 +53,13 @@ import com.hackyourmates.app.ui.theme.SunSoft
 import com.hackyourmates.app.ui.theme.Teal
 import com.hackyourmates.app.ui.theme.TealSoft
 import com.hackyourmates.app.ui.theme.White
+import java.io.File
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PlanScreen(
     uiState: AppUiState,
+    onUploadAvatarVideo: (android.net.Uri) -> Unit = {},
     onLetsGo: () -> Unit,
 ) {
     val finish = uiState.interviewFinish
@@ -212,6 +223,95 @@ fun PlanScreen(
                             else -> "OPTED OUT" to StatusPillKind.Waiting
                         }
                         StatusPill(label = label, kind = kind)
+                    }
+                }
+
+                if (uiState.videoConsent) {
+                    val context = LocalContext.current
+                    var pendingCaptureUri by remember { mutableStateOf<android.net.Uri?>(null) }
+                    val captureVideoLauncher = rememberLauncherForActivityResult(
+                        contract = ActivityResultContracts.CaptureVideo(),
+                    ) { saved ->
+                        val uri = pendingCaptureUri
+                        if (saved && uri != null) {
+                            onUploadAvatarVideo(uri)
+                        }
+                    }
+                    val pickVideoLauncher = rememberLauncherForActivityResult(
+                        contract = ActivityResultContracts.GetContent(),
+                    ) { uri ->
+                        if (uri != null) {
+                            onUploadAvatarVideo(uri)
+                        }
+                    }
+                    val hasAvatar = uiState.user?.hasAvatarClone == true ||
+                        uiState.practiceData?.effectiveHasAvatarClone == true
+
+                    OffsetShadowCard(
+                        borderColor = Ink,
+                        shadowOffset = 3.dp,
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "FACE VIDEO SAMPLE",
+                                style = MonoTextStyles.Kicker,
+                                color = Teal,
+                            )
+                            StatusPill(
+                                label = when {
+                                    uiState.isUploadingAvatar -> "UPLOADING"
+                                    hasAvatar -> "READY"
+                                    else -> "NEEDED"
+                                },
+                                kind = when {
+                                    uiState.isUploadingAvatar -> StatusPillKind.Scheduled
+                                    hasAvatar -> StatusPillKind.Spotted
+                                    else -> StatusPillKind.Waiting
+                                },
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = if (hasAvatar) {
+                                "Your face video is ready for group-only video scam calls."
+                            } else {
+                                "Record or pick a short 10s front-facing clip so friends can simulate video calls with your face."
+                            },
+                            color = Muted,
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        SecurityButton(
+                            text = if (hasAvatar) "Re-record face video" else "Record face video",
+                            onClick = {
+                                val file = File(context.cacheDir, "face_capture_${System.currentTimeMillis()}.mp4")
+                                val uri = FileProvider.getUriForFile(
+                                    context,
+                                    "${context.packageName}.fileprovider",
+                                    file,
+                                )
+                                pendingCaptureUri = uri
+                                captureVideoLauncher.launch(uri)
+                            },
+                            enabled = !uiState.isUploadingAvatar,
+                            variant = SecurityButtonVariant.Primary,
+                            compact = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        SecurityButton(
+                            text = "Choose video file",
+                            onClick = { pickVideoLauncher.launch("video/*") },
+                            enabled = !uiState.isUploadingAvatar,
+                            variant = SecurityButtonVariant.Secondary,
+                            compact = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
                 }
 

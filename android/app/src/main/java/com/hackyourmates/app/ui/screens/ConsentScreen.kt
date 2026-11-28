@@ -52,11 +52,12 @@ import com.hackyourmates.app.ui.theme.White
 fun ConsentScreen(
     groupName: String,
     uiState: AppUiState,
-    onContinue: (exerciseConsent: Boolean, voiceConsent: Boolean) -> Unit,
+    onContinue: (exerciseConsent: Boolean, voiceConsent: Boolean, videoConsent: Boolean) -> Unit,
 ) {
-    // Both toggles start strictly OFF by default (Flow 3 requirement)
+    // All toggles start strictly OFF by default (Flow 3 requirement)
     var exerciseConsent by remember { mutableStateOf(false) }
     var voiceConsent by remember { mutableStateOf(false) }
+    var videoConsent by remember { mutableStateOf(false) }
 
     DotGridBackground {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -115,11 +116,20 @@ fun ConsentScreen(
                     icon = { MicIcon(tint = if (voiceConsent) Teal else Ink, size = 22.dp) },
                 )
 
+                // Toggle 3: Separate face video consent
+                ConsentToggleCard(
+                    title = "Use my face for practice video calls to this group",
+                    description = "Upload a short front-facing video clip in settings so group exercises can simulate a video call using your face and voice. Only exercises inside $groupName can use it. You can delete it anytime.",
+                    checked = videoConsent,
+                    onCheckedChange = { videoConsent = it },
+                    icon = { ShieldIcon(tint = if (videoConsent) Teal else Ink, size = 22.dp, checked = videoConsent) },
+                )
+
                 Spacer(Modifier.height(4.dp))
 
                 SecurityButton(
                     text = if (uiState.isLoading) "Saving choices..." else "Continue",
-                    onClick = { onContinue(exerciseConsent, voiceConsent) },
+                    onClick = { onContinue(exerciseConsent, voiceConsent, videoConsent) },
                     enabled = !uiState.isLoading,
                     modifier = Modifier.fillMaxWidth(),
                     trailingIcon = { ArrowRightIcon(tint = White, size = 18.dp) },

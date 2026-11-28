@@ -24,6 +24,8 @@ import com.hackyourmates.app.data.PendingCallDto
 import com.hackyourmates.app.data.PracticeResponse
 import com.hackyourmates.app.data.SessionStore
 import com.hackyourmates.app.data.UserProfile
+import com.hackyourmates.app.data.VideoConsentRequest
+import kotlinx.coroutines.async
 import java.io.File
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -49,6 +51,7 @@ data class IncomingCallUiState(
     val call: PendingCallDto,
     val phase: IncomingCallUiPhase = IncomingCallUiPhase.RINGING,
     val waveformLevel: Float = 0f,
+    val videoFilePath: String? = null,
     val error: String? = null,
 )
 
@@ -78,6 +81,8 @@ data class AppUiState(
     val onboardingGroupName: String = "",
     val exerciseConsent: Boolean = false,
     val voiceConsent: Boolean = false,
+    val videoConsent: Boolean = false,
+    val isUploadingAvatar: Boolean = false,
     val interviewQuestions: List<InterviewQuestion> = emptyList(),
     val currentQuestionIndex: Int = 0,
     val isRecordingAnswer: Boolean = false,
@@ -328,6 +333,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         groupId: String,
         exerciseConsent: Boolean,
         voiceConsent: Boolean,
+        videoConsent: Boolean = false,
         onContinue: () -> Unit,
     ) {
         viewModelScope.launch {
@@ -338,6 +344,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         groupId = groupId,
                         exerciseConsent = exerciseConsent,
                         voiceConsent = voiceConsent,
+                        videoConsent = videoConsent,
                     ),
                 )
             }.onSuccess {
@@ -347,6 +354,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         onboardingGroupId = groupId,
                         exerciseConsent = exerciseConsent,
                         voiceConsent = voiceConsent,
+                        videoConsent = videoConsent,
                     )
                 }
                 onContinue()
@@ -792,6 +800,68 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun uploadAvatarVideo(uri: android.net.Uri) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isUploadingAvatar = true, errorMessage = null, bannerMessage = null) }
+            runCatching {
+                val app = getApplication<Application>()
+                val tempFile = java.io.File(app.cacheDir, "avatar_upload_${System.currentTimeMillis()}.mp4")
+                app.contentResolver.openInputStream(uri)?.use { input ->
+                    tempFile.outputStream().use { output -> input.copyTo(output) }
+                } ?: error("Could not read selected video file.")
+                apiClient.uploadAvatarVideo(tempFile)
+                tempFile.delete()
+                // Uploading from the face-video card (whose copy states the consent)
+                // grants face-video consent for the active group. This call only
+                // touches video consent; exercise and voice consent stay as they are.
+                val groupId = _uiState.value.activeGroupId
+                    ?: _uiState.value.practiceData?.activeGroup?.id
+                    ?: _uiState.value.user?.groups?.firstOrNull()?.id
+                if (!groupId.isNullOrBlank()) {
+                    apiClient.setVideoConsent(VideoConsentRequest(groupId = groupId, videoConsent = true))
+                }
+            }.onSuccess {
+                _uiState.update {
+                    it.copy(
+                        isUploadingAvatar = false,
+                        videoConsent = true,
+                        bannerMessage = "Face video saved for group-only video calls.",
+                    )
+                }
+                refreshSessionAndTabs()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isUploadingAvatar = false,
+                        errorMessage = err.message ?: "Unable to upload face video.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun deleteAvatarClone() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            runCatching { apiClient.deleteAvatar() }
+                .onSuccess { res ->
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            videoConsent = false,
+                            bannerMessage = res.message,
+                        )
+                    }
+                    refreshSessionAndTabs()
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(isLoading = false, errorMessage = err.message ?: "Unable to delete face video.")
+                    }
+                }
+        }
+    }
+
     fun submitReportCode(code: String) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null, bannerMessage = null) }
@@ -929,10 +999,30 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             runCatching { apiClient.answerCall(current.call.id) }
+            // Fetch the (muted) face video and the cloned voice in parallel so the
+            // voice is not delayed by the larger video download.
+            val videoUrl = current.call.videoUrl
+            val videoDownload = if (current.call.callType == "video" && !videoUrl.isNullOrBlank()) {
+                async {
+                    runCatching {
+                        apiClient.downloadAuthorizedVideo(videoUrl, "call_video_${current.call.id}")
+                    }.getOrNull()
+                }
+            } else {
+                null
+            }
             val audioUrl = current.call.audioUrl ?: "/api/calls/${current.call.id}/audio"
-            runCatching {
-                apiClient.downloadAuthorizedAudio(audioUrl, "call_${current.call.id}")
-            }.onSuccess { file ->
+            val audioDownload = async {
+                runCatching { apiClient.downloadAuthorizedAudio(audioUrl, "call_${current.call.id}") }
+            }
+            val videoFile = videoDownload?.await()
+            if (videoFile != null) {
+                _uiState.update { state ->
+                    val callState = state.incomingCall ?: return@update state
+                    state.copy(incomingCall = callState.copy(videoFilePath = videoFile.absolutePath))
+                }
+            }
+            audioDownload.await().onSuccess { file ->
                 audioHelper.playAudioFile(
                     file = file,
                     scope = viewModelScope,

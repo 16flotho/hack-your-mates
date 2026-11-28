@@ -6,10 +6,10 @@ import type { Env } from "../src/types";
 import { NodeSqliteD1Database } from "./d1-adapter";
 import { InMemoryKVNamespace, MockSendEmail } from "./mocks";
 
-const MIGRATION_SQL = readFileSync(
-  resolve(process.cwd(), "migrations/0001_init.sql"),
-  "utf8",
-);
+const MIGRATION_SQL = [
+  readFileSync(resolve(process.cwd(), "migrations/0001_init.sql"), "utf8"),
+  readFileSync(resolve(process.cwd(), "migrations/0002_video_calls.sql"), "utf8"),
+].join("\n");
 
 interface FetchCallRecord {
   url: string;
@@ -1192,5 +1192,242 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
     expect(
       Array.from(kvStore.store.keys()).some((k) => k.startsWith("call-tts-cache/")),
     ).toBe(true);
+  });
+
+  it("supports video consent, face sample upload, video call delivery, and avatar deletion", async () => {
+    const { env } = createTestEnv();
+
+    const paulJoin = await req(env, "/api/join/UNICREW", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Paul", email: "paul-video@uni.edu" }),
+    });
+    const paulAuth = (await paulJoin.json()) as { token: string; groupId: string };
+
+    const samJoin = await req(env, "/api/join/UNICREW", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Sam", email: "sam-video@uni.edu" }),
+    });
+    const samAuth = (await samJoin.json()) as { token: string; groupId: string };
+
+    // Sam opts into receiving exercises
+    await req(
+      env,
+      "/api/onboarding/consent",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          groupId: samAuth.groupId,
+          exerciseConsent: true,
+          voiceConsent: false,
+          videoConsent: false,
+        }),
+      },
+      samAuth.token,
+    );
+
+    // Paul opts into voice + video consent
+    const consentRes = await req(
+      env,
+      "/api/onboarding/consent",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          groupId: paulAuth.groupId,
+          exerciseConsent: true,
+          voiceConsent: true,
+          videoConsent: true,
+        }),
+      },
+      paulAuth.token,
+    );
+    expect(consentRes.status).toBe(200);
+
+    // Paul completes voice interview
+    const answerForm = new FormData();
+    answerForm.append("groupId", paulAuth.groupId);
+    answerForm.append("questionIndex", "0");
+    answerForm.append("audio", new Blob(["fake-audio"], { type: "audio/mp4" }), "q0.mp4");
+    await req(
+      env,
+      "/api/onboarding/interview/answer",
+      { method: "POST", body: answerForm },
+      paulAuth.token,
+    );
+    await req(
+      env,
+      "/api/onboarding/interview/finish",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ groupId: paulAuth.groupId }),
+      },
+      paulAuth.token,
+    );
+
+    // Paul uploads face video sample
+    const avatarForm = new FormData();
+    avatarForm.append(
+      "video",
+      new Blob([new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112])], { type: "video/mp4" }),
+      "face.mp4",
+    );
+    const avatarRes = await req(
+      env,
+      "/api/onboarding/avatar",
+      { method: "POST", body: avatarForm },
+      paulAuth.token,
+    );
+    expect(avatarRes.status).toBe(200);
+    const avatarJson = (await avatarRes.json()) as {
+      hasAvatarClone: boolean;
+      avatarCloneStatus: string;
+    };
+    expect(avatarJson.hasAvatarClone).toBe(true);
+    expect(avatarJson.avatarCloneStatus).toBe("ready");
+
+    const practiceRes = await req(env, "/api/practice", {}, paulAuth.token);
+    const practiceJson = (await practiceRes.json()) as {
+      hasVideoConsent: boolean;
+      hasAvatarClone: boolean;
+      canUseVideoCall: boolean;
+    };
+    expect(practiceJson.hasVideoConsent).toBe(true);
+    expect(practiceJson.hasAvatarClone).toBe(true);
+    expect(practiceJson.canUseVideoCall).toBe(true);
+
+    // Launch video_call exercise targeting Sam
+    const samId = ((await (await req(env, "/api/me", {}, samAuth.token)).json()) as { id: string })
+      .id;
+    const exRes = await req(
+      env,
+      "/api/exercises",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          scenario: "university-account-reverification",
+          channels: ["email", "video_call"],
+          targetIds: [samId],
+        }),
+      },
+      paulAuth.token,
+    );
+    expect(exRes.status).toBe(201);
+
+    // Sam polls pending call and gets video metadata + stream
+    const pendingRes = await req(env, "/api/calls/pending", {}, samAuth.token);
+    expect(pendingRes.status).toBe(200);
+    const pendingJson = (await pendingRes.json()) as {
+      call: { id: string; callType: string; hasVideo: boolean; videoUrl: string | null } | null;
+    };
+    expect(pendingJson.call).not.toBeNull();
+    expect(pendingJson.call?.callType).toBe("video");
+    expect(pendingJson.call?.hasVideo).toBe(true);
+    expect(pendingJson.call?.videoUrl).toBe(`/api/calls/${pendingJson.call?.id}/video`);
+
+    const videoStreamRes = await req(env, pendingJson.call!.videoUrl!, {}, samAuth.token);
+    expect(videoStreamRes.status).toBe(200);
+    expect(videoStreamRes.headers.get("Content-Type")).toContain("video/mp4");
+
+    // Paul deletes avatar clone and revokes video consent
+    const delRes = await req(env, "/api/avatar", { method: "DELETE" }, paulAuth.token);
+    expect(delRes.status).toBe(200);
+    const practiceAfter = (await (await req(env, "/api/practice", {}, paulAuth.token)).json()) as {
+      hasVideoConsent: boolean;
+      hasAvatarClone: boolean;
+      canUseVideoCall: boolean;
+    };
+    expect(practiceAfter.hasVideoConsent).toBe(false);
+    expect(practiceAfter.hasAvatarClone).toBe(false);
+    expect(practiceAfter.canUseVideoCall).toBe(false);
+
+    // Deleting the face clip downgrades Sam's still-pending call to audio-only
+    const pendingAfterDelete = (await (
+      await req(env, "/api/calls/pending", {}, samAuth.token)
+    ).json()) as { call: { callType: string; hasVideo: boolean } | null };
+    expect(pendingAfterDelete.call?.callType).toBe("audio");
+    expect(pendingAfterDelete.call?.hasVideo).toBe(false);
+  });
+
+  it("video consent endpoint does not disturb exercise or voice consent", async () => {
+    const { env } = createTestEnv();
+    const join = await req(env, "/api/join/UNICREW", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Nora", email: "nora-video@uni.edu" }),
+    });
+    const auth = (await join.json()) as { token: string; groupId: string };
+
+    // Opt into exercise + voice, but NOT video
+    await req(
+      env,
+      "/api/onboarding/consent",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          groupId: auth.groupId,
+          exerciseConsent: true,
+          voiceConsent: true,
+          videoConsent: false,
+        }),
+      },
+      auth.token,
+    );
+
+    // Grant video consent on its own
+    const vcRes = await req(
+      env,
+      "/api/consent/video",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ groupId: auth.groupId, videoConsent: true }),
+      },
+      auth.token,
+    );
+    expect(vcRes.status).toBe(200);
+
+    // Exercise and voice consent must be untouched
+    const me = (await (await req(env, "/api/me", {}, auth.token)).json()) as {
+      groups: Array<{ voiceConsent: boolean; videoConsent: boolean; canReceiveExercises?: boolean }>;
+    };
+    const group = me.groups[0]!;
+    expect(group.voiceConsent).toBe(true);
+    expect(group.videoConsent).toBe(true);
+
+    // Revoke only video consent; voice stays
+    await req(
+      env,
+      "/api/consent/video",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ groupId: auth.groupId, videoConsent: false }),
+      },
+      auth.token,
+    );
+    const me2 = (await (await req(env, "/api/me", {}, auth.token)).json()) as {
+      groups: Array<{ voiceConsent: boolean; videoConsent: boolean }>;
+    };
+    expect(me2.groups[0]!.voiceConsent).toBe(true);
+    expect(me2.groups[0]!.videoConsent).toBe(false);
+  });
+
+  it("rejects public media requests with a bad signature or no configured secret", async () => {
+    const { env } = createTestEnv();
+    const bad = await req(env, "/api/media/public?key=some/key.mp4&exp=99999999999999&sig=deadbeef");
+    expect(bad.status).toBe(403);
+
+    const { env: noSecretEnv } = createTestEnv({ DEMO_RESET_SECRET: "", MEDIA_SIGNING_SECRET: "" });
+    const noSecret = await req(
+      noSecretEnv,
+      "/api/media/public?key=some/key.mp4&exp=99999999999999&sig=deadbeef",
+    );
+    expect(noSecret.status).toBe(403);
   });
 });

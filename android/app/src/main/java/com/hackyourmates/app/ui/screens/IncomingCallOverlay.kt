@@ -71,15 +71,53 @@ fun IncomingCallOverlay(
 
     val call = callState.call
 
+    // For video calls in PLAYING phase: fullscreen video with overlaid controls
+    val isVideoPlaying = callState.phase == IncomingCallUiPhase.PLAYING &&
+        call.callType == "video" &&
+        !callState.videoFilePath.isNullOrBlank()
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Navy)
-            .systemBarsPadding()
-            .padding(horizontal = 24.dp, vertical = 32.dp),
+            .systemBarsPadding(),
     ) {
+        // Fullscreen video background (video call mode)
+        if (isVideoPlaying) {
+            val videoPath = callState.videoFilePath!!
+            androidx.compose.ui.viewinterop.AndroidView(
+                factory = { ctx ->
+                    android.widget.VideoView(ctx).apply {
+                        setVideoPath(videoPath)
+                        setOnPreparedListener { mp ->
+                            mp.isLooping = true
+                            mp.setVolume(0f, 0f)
+                            start()
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+            // Dark gradient overlay so controls are readable
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                            0f to Navy.copy(alpha = 0.55f),
+                            0.4f to androidx.compose.ui.graphics.Color.Transparent,
+                            0.75f to Navy.copy(alpha = 0.70f),
+                            1f to Navy.copy(alpha = 0.95f),
+                        ),
+                    ),
+            )
+        }
+
+        // Controls column (always shown on top)
         Column(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 24.dp, vertical = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -101,38 +139,40 @@ fun IncomingCallOverlay(
                 )
             }
 
-            // Caller avatar + status + live captions / waveform
+            // Caller avatar + status (hidden in fullscreen video mode; show only name)
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    if (callState.phase == IncomingCallUiPhase.RINGING) {
+                if (!isVideoPlaying) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (callState.phase == IncomingCallUiPhase.RINGING) {
+                            Box(
+                                modifier = Modifier
+                                    .size(134.dp)
+                                    .scale(ringScale)
+                                    .clip(CircleShape)
+                                    .background(Mint.copy(alpha = 0.16f))
+                                    .border(2.dp, Mint.copy(alpha = 0.45f), CircleShape),
+                            )
+                        }
                         Box(
                             modifier = Modifier
-                                .size(134.dp)
-                                .scale(ringScale)
+                                .size(104.dp)
                                 .clip(CircleShape)
-                                .background(Mint.copy(alpha = 0.16f))
-                                .border(2.dp, Mint.copy(alpha = 0.45f), CircleShape),
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(104.dp)
-                            .clip(CircleShape)
-                            .background(Sun)
-                            .border(3.dp, White, CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = call.callerInitial.ifBlank {
-                                call.callerName.firstOrNull()?.uppercaseChar()?.toString() ?: "S"
-                            },
-                            color = Ink,
-                            fontWeight = FontWeight.Black,
-                            fontSize = 42.sp,
-                        )
+                                .background(Sun)
+                                .border(3.dp, White, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = call.callerInitial.ifBlank {
+                                    call.callerName.firstOrNull()?.uppercaseChar()?.toString() ?: "S"
+                                },
+                                color = Ink,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 42.sp,
+                            )
+                        }
                     }
                 }
 
@@ -140,13 +180,15 @@ fun IncomingCallOverlay(
                     text = call.callerName,
                     color = White,
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = 32.sp,
+                    fontSize = if (isVideoPlaying) 22.sp else 32.sp,
                 )
 
                 Text(
                     text = when (callState.phase) {
-                        IncomingCallUiPhase.RINGING -> "Incoming call..."
-                        IncomingCallUiPhase.PLAYING -> "Connected · Voice playing"
+                        IncomingCallUiPhase.RINGING ->
+                            if (call.callType == "video") "Incoming video call..." else "Incoming call..."
+                        IncomingCallUiPhase.PLAYING ->
+                            if (call.callType == "video") "Connected · Video call" else "Connected · Voice playing"
                         IncomingCallUiPhase.ENDED -> "Call ended · Check your inbox."
                     },
                     color = if (callState.phase == IncomingCallUiPhase.ENDED) Mint else BriefingSubtitle,
@@ -154,9 +196,9 @@ fun IncomingCallOverlay(
                     fontWeight = FontWeight.SemiBold,
                 )
 
-                if (callState.phase == IncomingCallUiPhase.PLAYING) {
+                // Voice waveform bars (non-video calls only)
+                if (callState.phase == IncomingCallUiPhase.PLAYING && !isVideoPlaying) {
                     Spacer(Modifier.height(6.dp))
-                    // Animated voice waveform bars
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,

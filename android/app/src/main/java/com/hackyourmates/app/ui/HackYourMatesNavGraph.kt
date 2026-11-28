@@ -164,8 +164,8 @@ fun HackYourMatesAppRoot(
                 ConsentScreen(
                     groupName = groupName,
                     uiState = uiState,
-                    onContinue = { exerciseConsent, voiceConsent ->
-                        viewModel.submitConsent(groupId, exerciseConsent, voiceConsent) {
+                    onContinue = { exerciseConsent, voiceConsent, videoConsent ->
+                        viewModel.submitConsent(groupId, exerciseConsent, voiceConsent, videoConsent) {
                             navController.navigate(Routes.interview(groupId)) {
                                 popUpTo(Routes.CONSENT) { inclusive = true }
                             }
@@ -206,6 +206,7 @@ fun HackYourMatesAppRoot(
             composable(Routes.PLAN) {
                 PlanScreen(
                     uiState = uiState,
+                    onUploadAvatarVideo = viewModel::uploadAvatarVideo,
                     onLetsGo = {
                         viewModel.refreshSessionAndTabs()
                         viewModel.setTab(MainTab.LEARN)
@@ -250,6 +251,8 @@ fun HackYourMatesAppRoot(
                         }
                     },
                     onDeleteVoice = viewModel::deleteVoiceClone,
+                    onUploadAvatarVideo = viewModel::uploadAvatarVideo,
+                    onDeleteAvatar = viewModel::deleteAvatarClone,
                     onSignOut = {
                         viewModel.signOut {
                             navController.navigate(Routes.AUTH_HOME) {

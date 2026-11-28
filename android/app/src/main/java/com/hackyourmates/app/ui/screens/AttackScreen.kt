@@ -48,6 +48,7 @@ import com.hackyourmates.app.ui.components.PhoneIcon
 import com.hackyourmates.app.ui.components.SecurityBanner
 import com.hackyourmates.app.ui.components.SecurityButton
 import com.hackyourmates.app.ui.components.SecurityButtonVariant
+import com.hackyourmates.app.ui.components.VideoIcon
 import com.hackyourmates.app.ui.components.SecurityTextField
 import com.hackyourmates.app.ui.components.ShieldIcon
 import com.hackyourmates.app.ui.components.TargetIcon
@@ -87,6 +88,9 @@ fun AttackScreen(
 
     val hasVoiceClone = practice?.effectiveHasVoiceClone == true ||
         uiState.user?.hasVoiceClone == true
+    val hasAvatarClone = practice?.effectiveHasAvatarClone == true ||
+        uiState.user?.hasAvatarClone == true
+    val canUseVideoCall = hasVoiceClone && hasAvatarClone
 
     var selectedScenario by remember(practice?.recommendedScenario) {
         mutableStateOf(
@@ -94,8 +98,14 @@ fun AttackScreen(
                 ?: "university-account-reverification",
         )
     }
-    var useVoiceCall by remember(hasVoiceClone) {
-        mutableStateOf(hasVoiceClone)
+    var selectedChannel by remember(canUseVideoCall, hasVoiceClone) {
+        mutableStateOf(
+            when {
+                canUseVideoCall -> "video_call"
+                hasVoiceClone -> "voice_call"
+                else -> "email"
+            },
+        )
     }
     val selectedTargetIds = remember { mutableStateListOf<String>() }
     LaunchedEffect(consentingTargets) {
@@ -198,7 +208,21 @@ fun AttackScreen(
                     )
                     Spacer(Modifier.height(8.dp))
 
-                    // Channel option 1: Email + voice call from you
+                    // Channel option 1: Email + video call from you
+                    ChannelOptionCard(
+                        title = "Email + video call from you",
+                        subtitle = if (canUseVideoCall) {
+                            "Plays an in-app video call with your face & cloned voice right before the email."
+                        } else {
+                            "Requires voice clone + face video sample in Settings."
+                        },
+                        selected = selectedChannel == "video_call" && canUseVideoCall,
+                        enabled = canUseVideoCall,
+                        onClick = { if (canUseVideoCall) selectedChannel = "video_call" },
+                        icon = { VideoIcon(tint = if (canUseVideoCall) Ink else Muted, size = 18.dp) },
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    // Channel option 2: Email + voice call from you
                     ChannelOptionCard(
                         title = "Email + voice call from you",
                         subtitle = if (hasVoiceClone) {
@@ -206,18 +230,18 @@ fun AttackScreen(
                         } else {
                             "Requires voice consent and interview voice sample."
                         },
-                        selected = useVoiceCall && hasVoiceClone,
+                        selected = selectedChannel == "voice_call" && hasVoiceClone,
                         enabled = hasVoiceClone,
-                        onClick = { if (hasVoiceClone) useVoiceCall = true },
+                        onClick = { if (hasVoiceClone) selectedChannel = "voice_call" },
                         icon = { PhoneIcon(tint = if (hasVoiceClone) Ink else Muted, size = 18.dp) },
                     )
                     Spacer(Modifier.height(8.dp))
                     ChannelOptionCard(
                         title = "Email only",
                         subtitle = "Sends the look-alike university email without an in-app call.",
-                        selected = !useVoiceCall || !hasVoiceClone,
+                        selected = selectedChannel == "email" || !hasVoiceClone,
                         enabled = true,
-                        onClick = { useVoiceCall = false },
+                        onClick = { selectedChannel = "email" },
                         icon = { MailIcon(tint = Ink, size = 18.dp) },
                     )
                 }
@@ -366,10 +390,12 @@ fun AttackScreen(
 
                     Spacer(Modifier.height(16.dp))
 
-                    val channels = if (useVoiceCall && hasVoiceClone) {
-                        listOf("email", "voice_call")
-                    } else {
-                        listOf("email")
+                    val channels = when {
+                        selectedChannel == "video_call" && canUseVideoCall ->
+                            listOf("email", "video_call")
+                        selectedChannel == "voice_call" && hasVoiceClone ->
+                            listOf("email", "voice_call")
+                        else -> listOf("email")
                     }
 
                     SecurityButton(
