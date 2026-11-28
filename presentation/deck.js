@@ -23,10 +23,35 @@ const I = {
   target: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></svg>`,
 };
 
+const fishSvg = (body, fin) => `
+  <svg class="fish-svg" viewBox="-42 -26 76 46" aria-hidden="true">
+    <path class="fish-tail" d="M-20.2 0 L-35.8 -12.9 L-29.4 0 L-35.8 12.9 Z" fill="${fin}" stroke="#1B2A33" stroke-width="2" stroke-linejoin="round"/>
+    <path d="M-7 -10.5 Q0 -21.7 7.8 -9.1 Z" fill="${fin}" stroke="#1B2A33" stroke-width="2" stroke-linejoin="round"/>
+    <ellipse cx="0" cy="0" rx="23.8" ry="14" fill="${body}" stroke="#1B2A33" stroke-width="2.2"/>
+    <path d="M10 -7.5 A4.9 9.1 0 0 1 10 7.5" fill="none" stroke="#1B2A33" stroke-opacity="0.65" stroke-width="2" stroke-linecap="round"/>
+    <circle cx="12.6" cy="-3.1" r="4" fill="#FFFFFF"/>
+    <circle cx="13.4" cy="-3.1" r="2.1" fill="#1B2A33"/>
+  </svg>`;
+
+const FISH = [
+  { body: "#23806F", fin: "#7FE0C8", bottom: 54, scale: 1.05, swim: 17, swimDelay: -3,  jump: 7.4, jumpDelay: -1.2, peak: 195 },
+  { body: "#DD5A44", fin: "#F2B33D", bottom: 42, scale: 0.92, swim: 21, swimDelay: -11, jump: 8.8, jumpDelay: -4.6, peak: 185 },
+  { body: "#23806F", fin: "#7FE0C8", bottom: 64, scale: 0.82, swim: 15, swimDelay: -8,  jump: 6.6, jumpDelay: -2.9, peak: 175 },
+  { body: "#DD5A44", fin: "#F2B33D", bottom: 48, scale: 1.15, swim: 24, swimDelay: -17, jump: 9.6, jumpDelay: -6.4, peak: 215 },
+];
+
 const sea = `
   <div class="sea" aria-hidden="true">
-    <svg class="w1" viewBox="0 0 2000 230" preserveAspectRatio="none"><path fill="#256E94" d="M0 80 C 125 40 250 40 375 80 S 625 120 750 80 S 1000 40 1125 80 S 1375 120 1500 80 S 1750 40 1875 80 S 2000 100 2000 100 V230 H0z"/></svg>
-    <svg class="w2" viewBox="0 0 2000 230" preserveAspectRatio="none"><path fill="#3AA6D8" d="M0 130 C 160 100 340 100 500 130 S 840 160 1000 130 S 1340 100 1500 130 S 1840 160 2000 130 V230 H0z"/></svg>
+    <svg class="wave w1" viewBox="0 0 2000 230" preserveAspectRatio="none"><path fill="#256E94" d="M0 80 C 83 40 167 40 250 80 S 417 120 500 80 S 667 40 750 80 S 917 120 1000 80 S 1167 40 1250 80 S 1417 120 1500 80 S 1667 40 1750 80 S 1917 120 2000 80 V230 H0z"/></svg>
+    <div class="fish-layer">
+      ${FISH.map((f) => `
+        <div class="fish-track" style="--bottom:${f.bottom}px;--swim:${f.swim}s;--swim-delay:${f.swimDelay}s">
+          <div class="fish-arc" style="--scale:${f.scale};--jump:${f.jump}s;--jump-delay:${f.jumpDelay}s;--peak:-${f.peak}px">
+            ${fishSvg(f.body, f.fin)}
+          </div>
+        </div>`).join("")}
+    </div>
+    <svg class="wave w2" viewBox="0 0 2000 230" preserveAspectRatio="none"><path fill="#3AA6D8" d="M0 130 C 160 100 340 100 500 130 S 840 160 1000 130 S 1340 100 1500 130 S 1840 160 2000 130 V230 H0z"/></svg>
   </div>`;
 
 // ---- Slides -----------------------------------------------------------------
@@ -38,9 +63,9 @@ const SLIDES = [
       <div class="title-slide" style="height:100%">
         <div class="brandline">${I.logo}<span>HackYourMates</span></div>
         <h1>Phish your friends.<br><span class="hl-teal">Before scammers do.</span></h1>
-        <p class="lede">Consent-based phishing training inside your own friend group — with real emails, cloned voices, and a debrief that sticks.</p>
+        <p class="lede">Consent-based phishing training inside your own friend group.</p>
       </div>
-      <div class="hook-line" aria-hidden="true"><svg viewBox="0 0 90 640" fill="none"><path d="M45 0v560" stroke="#C4D4DA" stroke-width="3"/><path d="M45 560v40a18 18 0 1 1-36 0v-10" stroke="#F2B33D" stroke-width="7" stroke-linecap="round"/><path d="M9 590l-8 9" stroke="#F2B33D" stroke-width="7" stroke-linecap="round"/></svg></div>
+      <div class="hook-line" aria-hidden="true"><svg viewBox="0 0 90 820" fill="none"><path d="M45 0v740" stroke="#C4D4DA" stroke-width="3"/><path d="M45 740v40a18 18 0 1 1-36 0v-10" stroke="#F2B33D" stroke-width="7" stroke-linecap="round"/><path d="M9 770l-8 9" stroke="#F2B33D" stroke-width="7" stroke-linecap="round"/></svg></div>
       ${sea}`,
     notes: "Last month our university leaked the data of every student. Within a week, the first fake 'university' emails arrived. And the next one won't be an email. It will be a call, in your friend's voice.",
   },
@@ -433,6 +458,12 @@ document.getElementById("drawer-rows").addEventListener("change", (e) => {
   e.target.blur();
   refreshDevices();
 });
+
+// ---- Live reload on deck file edits ------------------------------------------
+try {
+  const es = new EventSource("/api/reload");
+  es.onmessage = () => location.reload();
+} catch {}
 
 // ---- Boot ---------------------------------------------------------------------
 renderSlides();

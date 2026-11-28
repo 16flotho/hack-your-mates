@@ -162,11 +162,53 @@ h2 { font-size: 72px; line-height: 1.06; margin-top: 22px; }
 .title-slide .brandline svg { width: 84px; height: 84px; }
 .title-slide .brandline span { font-size: 46px; font-weight: 800; letter-spacing: -0.02em; }
 .sea { position: absolute; left: 0; right: 0; bottom: 0; height: 230px; pointer-events: none; }
-.sea svg { position: absolute; bottom: 0; width: 200%; height: 100%; }
-.sea .w1 { animation: drift 14s linear infinite; }
-.sea .w2 { animation: drift 9s linear infinite reverse; opacity: 0.85; }
+.sea .wave { position: absolute; bottom: 0; width: 200%; height: 100%; }
+.sea .w1 { animation: drift 22s linear infinite; z-index: 1; }
+.sea .w2 { animation: drift 16s linear infinite reverse; opacity: 0.85; z-index: 3; }
 @keyframes drift { from { transform: translateX(0); } to { transform: translateX(-50%); } }
-.hook-line { position: absolute; right: 300px; top: 0; width: 6px; height: 640px; }
+
+/* Fish swimming left-to-right between the two waves and jumping periodically */
+.sea .fish-layer { position: absolute; inset: 0; z-index: 2; }
+.sea .fish-track {
+  position: absolute;
+  left: 0;
+  bottom: var(--bottom, 110px);
+  animation: fish-swim var(--swim, 18s) linear var(--swim-delay, 0s) infinite;
+  will-change: transform;
+}
+.sea .fish-arc {
+  animation: fish-jump var(--jump, 8s) linear var(--jump-delay, 0s) infinite;
+  transform-origin: center center;
+  will-change: transform;
+}
+.sea .fish-svg { display: block; width: 92px; height: 56px; overflow: visible; }
+.sea .fish-tail {
+  transform-origin: -20px 0px;
+  animation: fish-wag 0.48s ease-in-out infinite alternate;
+}
+@keyframes fish-swim {
+  from { transform: translateX(-140px); }
+  to   { transform: translateX(2060px); }
+}
+@keyframes fish-jump {
+  0%   { transform: translateY(0px) rotate(0deg) scale(var(--scale, 1)); }
+  14%  { transform: translateY(-6px) rotate(-3deg) scale(var(--scale, 1)); }
+  28%  { transform: translateY(4px) rotate(3deg) scale(var(--scale, 1)); }
+  42%  { transform: translateY(-4px) rotate(-2deg) scale(var(--scale, 1)); }
+  54%  { transform: translateY(10px) rotate(-14deg) scale(var(--scale, 1)); }
+  61%  { transform: translateY(calc(var(--peak, -140px) * 0.62)) rotate(-34deg) scale(var(--scale, 1)); }
+  68%  { transform: translateY(var(--peak, -140px)) rotate(-6deg) scale(var(--scale, 1)); }
+  72%  { transform: translateY(var(--peak, -140px)) rotate(8deg) scale(var(--scale, 1)); }
+  79%  { transform: translateY(calc(var(--peak, -140px) * 0.58)) rotate(36deg) scale(var(--scale, 1)); }
+  86%  { transform: translateY(14px) rotate(20deg) scale(var(--scale, 1)); }
+  93%  { transform: translateY(2px) rotate(-4deg) scale(var(--scale, 1)); }
+  100% { transform: translateY(0px) rotate(0deg) scale(var(--scale, 1)); }
+}
+@keyframes fish-wag {
+  from { transform: rotate(-9deg); }
+  to   { transform: rotate(9deg); }
+}
+.hook-line { position: absolute; right: 300px; top: -60px; width: 6px; height: 820px; }
 .hook-line svg { position: absolute; top: 0; left: -40px; width: 90px; height: 100%; animation: bob 4s ease-in-out infinite; transform-origin: top center; }
 @keyframes bob { 0%, 100% { transform: translateY(0) rotate(0.6deg); } 50% { transform: translateY(26px) rotate(-0.6deg); } }
 
@@ -298,7 +340,7 @@ h2 { font-size: 72px; line-height: 1.06; margin-top: 22px; }
 
 @media (prefers-reduced-motion: reduce) {
   .slide, .slide.active { transition: opacity 0.2s ease; transform: none; }
-  .sea .w1, .sea .w2, .hook-line svg, .phone.calling, .live-dot.live { animation: none; }
+  .sea .w1, .sea .w2, .sea .fish-track, .sea .fish-arc, .sea .fish-tail, .hook-line svg, .phone.calling, .live-dot.live { animation: none; }
 }
 
 

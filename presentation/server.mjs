@@ -14,6 +14,7 @@
 //   POST /api/audio           {"serials": [...]} which devices play sound on this computer
 
 import { spawn, execFile } from "node:child_process";
+import { watch as fsWatch } from "node:fs";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
@@ -319,6 +320,19 @@ function readJson(req) {
   });
 }
 
+// ---- Live reload (SSE) -------------------------------------------------------
+const reloadClients = new Set();
+let reloadTimer = null;
+try {
+  fsWatch(ROOT, (_event, filename) => {
+    if (!filename || !/\.(html|css|js)$/i.test(filename)) return;
+    clearTimeout(reloadTimer);
+    reloadTimer = setTimeout(() => {
+      for (const client of reloadClients) client.write("data: reload\n\n");
+    }, 80);
+  });
+} catch {}
+
 // ---- HTTP --------------------------------------------------------------------
 function json(res, status, body) {
   res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
@@ -330,6 +344,17 @@ const server = createServer(async (req, res) => {
   const parts = url.pathname.split("/").filter(Boolean);
   try {
     if (parts[0] === "api") {
+      if (parts[1] === "reload") {
+        res.writeHead(200, {
+          "Content-Type": "text/event-stream",
+          "Cache-Control": "no-store",
+          Connection: "keep-alive",
+        });
+        res.write(": connected\n\n");
+        reloadClients.add(res);
+        req.on("close", () => reloadClients.delete(res));
+        return;
+      }
       if (parts[1] === "devices") return json(res, 200, await listDevices());
       if (parts[1] === "audio") {
         if (req.method === "POST") {
