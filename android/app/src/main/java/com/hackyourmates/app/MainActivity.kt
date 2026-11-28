@@ -16,6 +16,7 @@ import com.hackyourmates.app.data.DeepLinkParser
 import com.hackyourmates.app.ui.AppViewModel
 import com.hackyourmates.app.ui.HackYourMatesAppRoot
 import com.hackyourmates.app.ui.theme.HackYourMatesTheme
+import com.hackyourmates.app.calls.IncomingCalls
 
 class MainActivity : ComponentActivity() {
 
@@ -29,6 +30,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
         )
         pendingDeepLink = DeepLinkParser.parse(intent?.dataString)
+        handleIncomingCall(intent)
 
         setContent {
             HackYourMatesTheme {
@@ -44,9 +46,30 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        handleIncomingCall(intent)
         val parsed = DeepLinkParser.parse(intent.dataString)
         if (parsed != null) {
             pendingDeepLink = parsed
         }
+    }
+
+    private fun handleIncomingCall(intent: Intent?) {
+        val id = intent?.getStringExtra(IncomingCalls.EXTRA_ID) ?: return
+        setShowWhenLocked(true)
+        setTurnScreenOn(true)
+        viewModel.openPushedCall(id, intent.getBooleanExtra(IncomingCalls.EXTRA_ANSWER, false))
+        intent.removeExtra(IncomingCalls.EXTRA_ID)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        IncomingCalls.appVisible = true
+    }
+
+    override fun onStop() {
+        IncomingCalls.appVisible = false
+        setShowWhenLocked(false)
+        setTurnScreenOn(false)
+        super.onStop()
     }
 }

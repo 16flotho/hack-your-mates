@@ -37,7 +37,6 @@ data class JoinRequest(
 @Serializable
 data class LoginRequest(
     val email: String,
-    val password: String,
 )
 
 @Serializable
@@ -62,6 +61,7 @@ data class GroupSummary(
     val inviteCode: String = "",
     val ownerId: String = "",
     val ownerName: String = "",
+    val videoConsent: Boolean = false,
 )
 
 @Serializable
@@ -82,7 +82,8 @@ data class ConsentRequest(
     val groupId: String,
     val exerciseConsent: Boolean,
     val voiceConsent: Boolean,
-    val videoConsent: Boolean = false,
+    /** Null leaves face-video consent unchanged; false would revoke it. */
+    val videoConsent: Boolean? = null,
     val textVersion: String = "v1-demo-2026-11",
 )
 
@@ -281,16 +282,16 @@ data class PracticeResponse(
         get() = canReceiveExercises || (activeGroup?.exerciseConsent == true)
 
     val effectiveHasVoiceClone: Boolean
-        get() = hasVoiceClone || canUseVoiceCall || voiceCloneStatus == "ready"
+        get() = hasVoiceClone || voiceCloneStatus == "ready"
 
     val effectiveHasVoiceConsent: Boolean
-        get() = hasVoiceConsent || (activeGroup?.voiceConsent == true) || canUseVoiceCall
+        get() = hasVoiceConsent || (activeGroup?.voiceConsent == true)
 
     val effectiveHasAvatarClone: Boolean
-        get() = hasAvatarClone || canUseVideoCall || avatarCloneStatus == "ready"
+        get() = hasAvatarClone || avatarCloneStatus == "ready"
 
     val effectiveHasVideoConsent: Boolean
-        get() = hasVideoConsent || (activeGroup?.videoConsent == true) || canUseVideoCall
+        get() = hasVideoConsent || (activeGroup?.videoConsent == true)
 }
 
 @Serializable
@@ -484,6 +485,7 @@ data class PendingCallDto(
     val videoUrl: String? = null,
     val videoStatus: String = "none",
     val status: String = "pending",
+    val expiresAt: Long = 0,
 )
 
 @Serializable

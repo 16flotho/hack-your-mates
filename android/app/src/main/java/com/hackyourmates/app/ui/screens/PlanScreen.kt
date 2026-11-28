@@ -35,7 +35,10 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import com.hackyourmates.app.ui.AppUiState
 import com.hackyourmates.app.ui.components.ArrowRightIcon
+import com.hackyourmates.app.ui.components.ConsentToggleCard
 import com.hackyourmates.app.ui.components.DotGridBackground
+import com.hackyourmates.app.ui.components.SecurityBanner
+import com.hackyourmates.app.ui.components.VideoIcon
 import com.hackyourmates.app.ui.components.MicIcon
 import com.hackyourmates.app.ui.components.OffsetShadowCard
 import com.hackyourmates.app.ui.components.SecurityButton
@@ -59,7 +62,11 @@ import java.io.File
 @Composable
 fun PlanScreen(
     uiState: AppUiState,
-    onUploadAvatarVideo: (android.net.Uri) -> Unit = {},
+    groupId: String,
+    onSetVideoConsent: (groupId: String, enabled: Boolean) -> Unit,
+    onUploadAvatarVideo: (android.net.Uri) -> Unit,
+    onBack: () -> Unit,
+    onHome: () -> Unit,
     onLetsGo: () -> Unit,
 ) {
     val finish = uiState.interviewFinish
@@ -80,7 +87,11 @@ fun PlanScreen(
 
     DotGridBackground {
         Column(modifier = Modifier.fillMaxSize()) {
-            TopSecurityBar(accountName = uiState.user?.name)
+            TopSecurityBar(
+                accountName = uiState.user?.name,
+                onBackClick = onBack,
+                onHomeClick = onHome,
+            )
 
             Column(
                 modifier = Modifier
@@ -136,7 +147,7 @@ fun PlanScreen(
                     Spacer(Modifier.height(16.dp))
 
                     Text(
-                        text = "TRUSTED SENDERS TO WATCH FOR",
+                        text = "SENDERS YOU TRUST, MOST LIKELY TO BE IMPERSONATED",
                         style = MonoTextStyles.Kicker,
                         color = Teal,
                     )
@@ -226,7 +237,26 @@ fun PlanScreen(
                     }
                 }
 
-                if (uiState.videoConsent) {
+                // Face-video consent: separate from voice, off by default, one group only.
+                val practice = uiState.practiceData
+                val videoOn = if (practice?.activeGroup?.id == groupId) {
+                    practice.hasVideoConsent
+                } else {
+                    uiState.user?.groups?.firstOrNull { it.id == groupId }?.videoConsent == true
+                }
+                ConsentToggleCard(
+                    title = "Use my face for practice video calls to this group",
+                    description = "Optional. Your face clip and voice can be used to simulate a video call. Only exercises inside this group can use it. You can turn this off or delete the clip anytime in settings.",
+                    checked = videoOn,
+                    onCheckedChange = { onSetVideoConsent(groupId, it) },
+                    icon = { VideoIcon(tint = if (videoOn) Teal else Ink, size = 22.dp) },
+                    enabled = !uiState.isLoading && !uiState.isUploadingAvatar,
+                )
+                if (!uiState.errorMessage.isNullOrBlank()) {
+                    SecurityBanner(text = uiState.errorMessage, isError = true)
+                }
+
+                if (videoOn) {
                     val context = LocalContext.current
                     var pendingCaptureUri by remember { mutableStateOf<android.net.Uri?>(null) }
                     val captureVideoLauncher = rememberLauncherForActivityResult(

@@ -1,11 +1,12 @@
 # Local secrets for `wrangler dev` (copy to `.dev.vars` and fill in real keys; never commit `.dev.vars`)
 LLM_API_KEY=""
 ELEVENLABS_API_KEY=""
-DEMO_RESET_SECRET="demo-reset-secret"
+# Optional: compact JSON Firebase service account with permission to send FCM messages.
+# FCM_SERVICE_ACCOUNT='{"project_id":"...","client_email":"...","private_key":"..."}'
 EMAIL_FROM_ADDRESS="it-support@northbridge-univ-verify.com"
 APP_BASE_URL="http://10.0.2.2:8787"
 SYNC_API_KEY=""
-# Secret for signed media URLs used by Sync.so lip-sync (min 16 chars). Falls back to DEMO_RESET_SECRET.
+# Secret for signed media URLs used by Sync.so lip-sync (min 16 chars).
 MEDIA_SIGNING_SECRET=""
 
 # Lip-sync provider: "sync" (default) or "replicate"

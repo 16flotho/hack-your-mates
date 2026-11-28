@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -78,6 +77,8 @@ fun PhishedDebriefScreen(
     onSetStep: (Int) -> Unit,
     onSetWhyCard: (Int) -> Unit,
     onAnswerNextTime: (Int) -> Unit,
+    onBack: () -> Unit,
+    onHome: () -> Unit,
     onGoToPlan: () -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
@@ -91,13 +92,18 @@ fun PhishedDebriefScreen(
 
     if (uiState.isLoadingExercise && detail == null) {
         DotGridBackground {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding(),
-                contentAlignment = Alignment.Center,
-            ) {
-                CircularProgressIndicator(color = Teal)
+            Column(modifier = Modifier.fillMaxSize()) {
+                TopSecurityBar(
+                    accountName = uiState.user?.name,
+                    onBackClick = onBack,
+                    onHomeClick = onHome,
+                )
+                Box(
+                    modifier = Modifier.fillMaxSize().weight(1f),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(color = Teal)
+                }
             }
         }
         return
@@ -107,37 +113,47 @@ fun PhishedDebriefScreen(
         DotGridBackground {
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .padding(24.dp),
-                verticalArrangement = Arrangement.Center,
+                    .fillMaxSize(),
             ) {
-                OffsetShadowCard(borderColor = Ink, shadowOffset = 4.dp) {
-                    Text(
-                        text = "EXERCISE LINK UNAVAILABLE",
-                        style = MonoTextStyles.Kicker,
-                        color = Coral,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "Couldn't load this exercise",
-                        color = Navy,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 22.sp,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = uiState.errorMessage,
-                        color = Muted,
-                        fontSize = 14.sp,
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    SecurityButton(
-                        text = "Try again",
-                        onClick = { onLoadExercise(token) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                TopSecurityBar(
+                    accountName = uiState.user?.name,
+                    onBackClick = onBack,
+                    onHomeClick = onHome,
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .weight(1f)
+                        .navigationBarsPadding()
+                        .padding(24.dp),
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    OffsetShadowCard(borderColor = Ink, shadowOffset = 4.dp) {
+                        Text(
+                            text = "EXERCISE LINK UNAVAILABLE",
+                            style = MonoTextStyles.Kicker,
+                            color = Coral,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "Couldn't load this exercise",
+                            color = Navy,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 22.sp,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = uiState.errorMessage,
+                            color = Muted,
+                            fontSize = 14.sp,
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        SecurityButton(
+                            text = "Try again",
+                            onClick = { onLoadExercise(token) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
             }
         }
@@ -154,18 +170,29 @@ fun PhishedDebriefScreen(
 
     // Step 0: Hook drop reveal animation
     if (debrief.step == 0) {
-        PhishedHookAnimationScreen(
-            launcherName = launcherName,
-            channelsDescription = channelDesc,
-            isRevealedLoading = uiState.isRevealingExercise,
-            onSeeWhyClick = { onRevealAndStartDebrief(token) },
-        )
+        Box(modifier = Modifier.fillMaxSize()) {
+            PhishedHookAnimationScreen(
+                launcherName = launcherName,
+                channelsDescription = channelDesc,
+                isRevealedLoading = uiState.isRevealingExercise,
+                onSeeWhyClick = { onRevealAndStartDebrief(token) },
+            )
+            TopSecurityBar(
+                accountName = detail?.recipientName,
+                onBackClick = onBack,
+                onHomeClick = onHome,
+            )
+        }
         return
     }
 
     DotGridBackground {
         Column(modifier = Modifier.fillMaxSize()) {
-            TopSecurityBar(accountName = detail?.recipientName)
+            TopSecurityBar(
+                accountName = detail?.recipientName,
+                onBackClick = onBack,
+                onHomeClick = onHome,
+            )
 
             Column(
                 modifier = Modifier

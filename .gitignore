@@ -2,5 +2,9 @@ __pycache__/
 *.py[cod]
 *.sqlite3
 .env
+.dev.vars
+.pnpm-store/
+android/.kotlin/
 .DS_Store
 .cloudflare/
+android/app/google-services.json

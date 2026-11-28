@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -61,6 +62,7 @@ fun LessonScreen(
     slug: String,
     uiState: AppUiState,
     onBack: () -> Unit,
+    onHome: () -> Unit,
     onCompleteLesson: (slug: String, answers: List<Int>, correctCount: Int) -> Unit,
 ) {
     val module = uiState.activeLesson?.takeIf { it.slug == slug }
@@ -75,23 +77,28 @@ fun LessonScreen(
     )
     val questions = module?.questions?.takeIf { it.isNotEmpty() } ?: fallbackQuestions()
 
-    val selectedOptions = remember(slug) { mutableStateMapOf<Int, Int>() }
+    val selectedOptions = remember(slug) { mutableStateMapOf<Int, Set<Int>>() }
     var submitted by remember(slug) { mutableStateOf(false) }
 
-    val allAnswered = selectedOptions.size == questions.size
+    val allAnswered = questions.indices.all { !selectedOptions[it].isNullOrEmpty() }
     val correctCount = questions.indices.count { idx ->
         val picked = selectedOptions[idx]
-        picked != null && questions[idx].answers.contains(picked)
+        !picked.isNullOrEmpty() && picked == questions[idx].answers.toSet()
     }
 
     DotGridBackground {
         Column(modifier = Modifier.fillMaxSize()) {
-            TopSecurityBar(accountName = uiState.user?.name, onBackClick = onBack)
+            TopSecurityBar(
+                accountName = uiState.user?.name,
+                onBackClick = onBack,
+                onHomeClick = onHome,
+            )
 
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .navigationBarsPadding()
+                    .imePadding()
                     .verticalScroll(rememberScrollState())
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -156,8 +163,8 @@ fun LessonScreen(
                             questions.indices.forEach { idx ->
                                 val picked = selectedOptions[idx]
                                 val dotColor = when {
-                                    picked == null -> White
-                                    questions[idx].answers.contains(picked) -> Teal
+                                    picked.isNullOrEmpty() -> White
+                                    picked == questions[idx].answers.toSet() -> Teal
                                     else -> Coral
                                 }
                                 Box(
@@ -175,14 +182,14 @@ fun LessonScreen(
 
                     questions.forEachIndexed { qIdx, q ->
                         val picked = selectedOptions[qIdx]
-                        val isCorrect = picked != null && q.answers.contains(picked)
+                        val isCorrect = !picked.isNullOrEmpty() && picked == q.answers.toSet()
                         val boxBg = when {
-                            picked == null -> White
+                            picked.isNullOrEmpty() -> White
                             isCorrect -> TealSoft
                             else -> CoralSoft
                         }
                         val boxBorder = when {
-                            picked == null -> Line
+                            picked.isNullOrEmpty() -> Line
                             isCorrect -> Teal
                             else -> Coral
                         }
@@ -254,8 +261,12 @@ fun LessonScreen(
 
                             Spacer(Modifier.height(10.dp))
 
+                            if (q.kind == "spot") {
+                                Text(text = "Select all that apply", color = Muted, fontSize = 13.sp)
+                            }
+
                             q.options.forEachIndexed { oIdx, option ->
-                                val isSelected = picked == oIdx
+                                val isSelected = picked?.contains(oIdx) == true
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -267,7 +278,12 @@ fun LessonScreen(
                                             color = if (isSelected) Ink else Line,
                                             shape = RoundedCornerShape(8.dp),
                                         )
-                                        .clickable { selectedOptions[qIdx] = oIdx }
+                                        .clickable {
+                                            selectedOptions[qIdx] = if (q.kind == "spot") {
+                                                val current = picked.orEmpty()
+                                                if (isSelected) current - oIdx else current + oIdx
+                                            } else setOf(oIdx)
+                                        }
                                         .padding(horizontal = 12.dp, vertical = 11.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -289,7 +305,7 @@ fun LessonScreen(
                                 }
                             }
 
-                            if (picked != null) {
+                            if (!picked.isNullOrEmpty()) {
                                 Spacer(Modifier.height(10.dp))
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -328,7 +344,7 @@ fun LessonScreen(
                         )
                         Spacer(Modifier.height(10.dp))
                     }
-                    val orderedAnswers = questions.indices.map { selectedOptions[it] ?: -1 }
+                    val orderedAnswers = questions.indices.map { selectedOptions[it]?.firstOrNull() ?: -1 }
                     SecurityButton(
                         text = if (uiState.isLoading) {
                             "Securing module..."

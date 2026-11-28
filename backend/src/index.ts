@@ -12,7 +12,6 @@ import {
   safeJsonParse,
   sha256Hex,
   unusablePasswordHash,
-  verifyPassword,
 } from "./crypto";
 import { DEMO_INVITE_CODE, ensureDemoSeeded, resetDemoState } from "./demo";
 import {
@@ -25,7 +24,7 @@ import {
 } from "./elevenlabs";
 import { buildExerciseEmail, getDebriefContent, sendExerciseEmail } from "./email";
 import { buildLearnPayload, findLessonBySlug } from "./lessons";
-import { extractInterviewContext, generateCallScript } from "./llm";
+import { extractInterviewContext, generateCallScript, generateEmailCopy } from "./llm";
 import { getMedia, putMedia } from "./media";
 import {
   createLipSyncJob,
@@ -34,6 +33,7 @@ import {
   lipSyncNeedsPublicMedia,
   lipSyncProviderConfigured,
 } from "./video";
+import { sendCallPush } from "./push";
 import type {
   AccountRow,
   AuthContext,
@@ -73,7 +73,7 @@ app.use(
   cors({
     origin: "*",
     allowMethods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    allowHeaders: ["Content-Type", "Authorization", "X-Demo-Reset-Secret"],
+    allowHeaders: ["Content-Type", "Authorization"],
   }),
 );
 
@@ -205,11 +205,84 @@ async function hasActiveVideoConsent(
     .first<VideoConsentRow>();
 }
 
+async function notifyIncomingCall(env: Env, recipientId: string, callId: string): Promise<void> {
+  try {
+    await sendCallPush(env, recipientId, callId);
+  } catch (error) {
+    console.error("Call push failed", error instanceof Error ? error.message : "unknown error");
+  }
+}
+
+// Advances in-flight lip-sync renders. Both the recipient's call polling and the
+// launcher's live results drive this, so a backgrounded recipient still gets the
+// push when the video is ready. The ring window (created_at) restarts on resolve.
+async function resolveRenderingVideoCalls(
+  env: Env,
+  scope: { recipientId: string } | { exerciseId: string },
+): Promise<void> {
+  const [column, value] =
+    "recipientId" in scope
+      ? ["recipient_id", scope.recipientId]
+      : ["exercise_id", scope.exerciseId];
+  const generating = await env.DB.prepare(
+    `SELECT id, recipient_id, video_job_id, created_at FROM calls
+     WHERE ${column} = ? AND status = 'pending' AND call_type = 'video'
+       AND video_status = 'generating'
+     ORDER BY created_at DESC
+     LIMIT 5`,
+  )
+    .bind(value)
+    .all<{ id: string; recipient_id: string; video_job_id: string | null; created_at: number }>();
+
+  for (const row of generating.results) {
+    const jobStatus = row.video_job_id
+      ? await getLipSyncJobStatus(env, row.video_job_id)
+      : ({ ok: false, error: "missing job id" } as const);
+
+    let videoKey: string | null = null;
+    if (jobStatus.ok && jobStatus.status === "COMPLETED" && jobStatus.outputUrl) {
+      const downloaded = await downloadVideoAsset(jobStatus.outputUrl);
+      if (downloaded.ok) {
+        videoKey = `call-video-cache/${row.id}.mp4`;
+        await putMedia(env.MEDIA_KV, videoKey, downloaded.video, downloaded.contentType);
+      }
+    }
+
+    const gaveUp =
+      (jobStatus.ok && jobStatus.status === "FAILED") ||
+      !row.video_job_id ||
+      nowMs() - row.created_at > VIDEO_RENDER_TIMEOUT_MS;
+    if (!videoKey && !gaveUp) continue;
+
+    // Claim the transition so concurrent pollers push only once. On failure the
+    // raw face clip stays in place (video_kv_key already points at it).
+    const claimed = await env.DB.prepare(
+      `UPDATE calls SET video_kv_key = COALESCE(?, video_kv_key), video_status = ?, created_at = ?
+       WHERE id = ? AND status = 'pending' AND call_type = 'video' AND video_status = 'generating'`,
+    )
+      .bind(videoKey, videoKey ? "ready" : "failed", nowMs(), row.id)
+      .run();
+
+    if (claimed.meta.changes) {
+      await notifyIncomingCall(env, row.recipient_id, row.id);
+    } else if (videoKey) {
+      // Lost the race. Keep the file only if another poller stored the same render;
+      // if the face was deleted meanwhile, its render must not linger.
+      const current = await env.DB.prepare("SELECT video_kv_key FROM calls WHERE id = ?")
+        .bind(row.id)
+        .first<{ video_kv_key: string | null }>();
+      if (current?.video_kv_key !== videoKey) {
+        await env.MEDIA_KV.delete(videoKey).catch(() => undefined);
+      }
+    }
+  }
+}
+
 // Signed media URLs let Sync.so fetch a face clip / voice audio without a session.
 // They require a real configured secret: without one, no URLs are issued and the
 // public media endpoint rejects everything (video calls fall back to the raw clip).
 function getMediaSigningSecret(env: Env): string | null {
-  const secret = (env.MEDIA_SIGNING_SECRET || env.DEMO_RESET_SECRET || "").trim();
+  const secret = (env.MEDIA_SIGNING_SECRET ?? "").trim();
   return secret.length >= 16 ? secret : null;
 }
 
@@ -688,12 +761,11 @@ app.post("/api/join/:code", async (c) => {
 
 app.post("/api/auth/login", async (c) => {
   await ensureSeededIfEmpty(c.env.DB);
-  const body = await c.req.json<{ email?: string; password?: string }>().catch(() => null);
-  const email = normalizeEmail(body?.email ?? "");
-  const password = body?.password ?? "";
+  const body = await c.req.json<{ email?: unknown }>().catch(() => null);
+  const email = normalizeEmail(typeof body?.email === "string" ? body.email : "");
 
-  if (!email || !password) {
-    return c.json({ error: "Email and password are required" }, 400);
+  if (!isValidEmail(email)) {
+    return c.json({ error: "A valid email is required" }, 400);
   }
 
   const account = await c.env.DB.prepare(
@@ -703,12 +775,7 @@ app.post("/api/auth/login", async (c) => {
     .first<AccountRow>();
 
   if (!account || account.is_simulated === 1) {
-    return c.json({ error: "Invalid email or password" }, 401);
-  }
-
-  const valid = await verifyPassword(password, account.password_hash);
-  if (!valid) {
-    return c.json({ error: "Invalid email or password" }, 401);
+    return c.json({ error: "Account not found" }, 401);
   }
 
   const token = await createSession(c.env.DB, account.id);
@@ -1956,7 +2023,7 @@ app.get("/api/practice", async (c) => {
     canReceiveExercises: activeGroupRow.exercise_consented_at !== null,
     hasVoiceConsent: myVoiceConsent,
     hasVoiceClone,
-    canUseVoiceCall: myVoiceConsent && hasVoiceClone,
+    canUseVoiceCall: true,
     voiceCloneStatus: voiceClone?.status ?? "none",
     hasVideoConsent: myVideoConsent,
     hasAvatarClone,
@@ -2162,17 +2229,19 @@ app.post("/api/exercises", async (c) => {
       ? "email,call"
       : "email";
 
-  // Check voice consent & clone if voice/video call channel is requested
+  // A clone can only be used with consent for this group; otherwise use the stock voice.
   const voiceConsent = wantsCall
     ? await hasActiveVoiceConsent(c.env.DB, auth.account.id, groupId)
     : null;
-  let voiceClone = wantsCall
+  let voiceClone = wantsCall && voiceConsent
     ? await getLatestVoiceClone(c.env.DB, auth.account.id)
     : null;
 
-  if (wantsCall && !voiceConsent) {
+  // A video call uses the launcher's face, so it always needs explicit consent.
+  // Plain voice calls need none: without it they use the stock voice.
+  if (wantsVideoCall && !voiceConsent) {
     return c.json(
-      { error: "Voice consent is required before launching voice-call exercises" },
+      { error: "Voice consent is required before launching video-call exercises" },
       400,
     );
   }
@@ -2206,13 +2275,6 @@ app.post("/api/exercises", async (c) => {
         break;
       }
     }
-  }
-
-  if (wantsCall && (!voiceClone || voiceClone.status !== "ready" || !voiceClone.voice_id)) {
-    return c.json(
-      { error: "Voice clone is not ready yet. Complete the voice interview with mic audio first." },
-      400,
-    );
   }
 
   // Determine recipients
@@ -2307,6 +2369,14 @@ app.post("/api/exercises", async (c) => {
     ? safeJsonParse<InterviewContext | null>(latestInterview.context_json, null)
     : null;
   const threatContext = interviewCtx?.threat_context || "university data leak";
+  const groupInfo = await c.env.DB.prepare("SELECT name, description FROM groups WHERE id = ?")
+    .bind(groupId)
+    .first<{ name: string; description: string }>();
+  const llmConfig = {
+    apiKey: c.env.LLM_API_KEY,
+    apiUrl: c.env.LLM_API_URL,
+    model: c.env.LLM_MODEL,
+  };
 
   let simIndex = 0;
   let callCreatedCount = 0;
@@ -2326,7 +2396,29 @@ app.post("/api/exercises", async (c) => {
     const token = generateToken(18);
     const reportCode = generateReportCode();
 
+    // Tailor copy to this group using the launcher's and the target's interview context for it.
+    let emailCopy: Awaited<ReturnType<typeof generateEmailCopy>> = null;
+    if (target.is_simulated !== 1) {
+      const targetInterview = await c.env.DB.prepare(
+        "SELECT context_json FROM interviews WHERE account_id = ? AND group_id = ? ORDER BY created_at DESC LIMIT 1",
+      )
+        .bind(target.id, groupId)
+        .first<{ context_json: string }>();
+      const targetCtx = targetInterview
+        ? safeJsonParse<InterviewContext | null>(targetInterview.context_json, null)
+        : null;
+      emailCopy = await generateEmailCopy(llmConfig, {
+        scenario,
+        groupName: groupInfo?.name ?? membership.name,
+        groupDescription: groupInfo?.description ?? "",
+        launcherFirstName: firstNameOf(auth.account.name),
+        targetFirstName: firstNameOf(target.name),
+        contexts: [interviewCtx, targetCtx].filter((x): x is InterviewContext => Boolean(x)),
+      });
+    }
+
     const builtEmail = buildExerciseEmail({
+      copy: emailCopy,
       fromName: c.env.EMAIL_FROM_NAME,
       fromAddress: c.env.EMAIL_FROM_ADDRESS,
       appBaseUrl: c.env.APP_BASE_URL,
@@ -2350,8 +2442,13 @@ app.post("/api/exercises", async (c) => {
       }
       simIndex += 1;
     } else {
+      const deliveryAddress = await c.env.DB.prepare(
+        "SELECT email FROM account_delivery_addresses WHERE account_id = ?",
+      )
+        .bind(target.id)
+        .first<{ email: string }>();
       const sendResult = await sendExerciseEmail(c.env, {
-        to: target.email,
+        to: deliveryAddress?.email ?? target.email,
         email: builtEmail,
       });
       deliveryStatus = sendResult.status;
@@ -2505,11 +2602,15 @@ app.post("/api/exercises", async (c) => {
           videoJobId,
           videoStatus,
           callStatus,
-          now,
+          nowMs(),
         )
         .run();
 
       callCreatedCount += 1;
+      // A call that is still rendering rings (and pushes) once its video resolves.
+      if (videoStatus !== "generating") {
+        await notifyIncomingCall(c.env, target.id, callId);
+      }
     }
 
     recipientSummaries.push({
@@ -2569,6 +2670,7 @@ app.get("/api/results/:exerciseId/live", async (c) => {
   }
 
   await materializeSimulatedOutcomes(c.env.DB, undefined, exerciseId);
+  await resolveRenderingVideoCalls(c.env, { exerciseId });
 
   const rows = await c.env.DB.prepare(
     `SELECT em.id, em.recipient_id, a.name, a.is_simulated, em.outcome,
@@ -2649,6 +2751,28 @@ app.get("/api/results/:exerciseId/live", async (c) => {
 // In-App Incoming Call Polling & Audio
 // ============================================================================
 
+app.put("/api/push-device", async (c) => {
+  const auth = await requireAuth(c);
+  if (!auth) return c.json({ error: "Authentication required" }, 401);
+  const body = await c.req.json<{ token?: unknown }>().catch(() => null);
+  const token = typeof body?.token === "string" ? body.token.trim() : "";
+  if (!token || token.length > 4096) return c.json({ error: "Invalid device token" }, 400);
+  await c.env.DB.prepare(
+    "INSERT INTO push_devices (token, account_id, updated_at) VALUES (?, ?, ?) ON CONFLICT(token) DO UPDATE SET account_id = excluded.account_id, updated_at = excluded.updated_at",
+  ).bind(token, auth.account.id, nowMs()).run();
+  return c.json({ ok: true });
+});
+
+app.delete("/api/push-device", async (c) => {
+  const auth = await requireAuth(c);
+  if (!auth) return c.json({ error: "Authentication required" }, 401);
+  const body = await c.req.json<{ token?: unknown }>().catch(() => null);
+  if (typeof body?.token !== "string" || !body.token.trim()) return c.json({ error: "Invalid device token" }, 400);
+  await c.env.DB.prepare("DELETE FROM push_devices WHERE token = ? AND account_id = ?")
+    .bind(body.token.trim(), auth.account.id).run();
+  return c.json({ ok: true });
+});
+
 app.get("/api/calls/pending", async (c) => {
   const auth = await requireAuth(c);
   if (!auth) {
@@ -2657,53 +2781,8 @@ app.get("/api/calls/pending", async (c) => {
 
   const now = nowMs();
 
-  // 1) Resolve video calls whose lip-sync render is still in flight. They do not
-  //    ring while rendering, and their ring window (created_at) restarts once the
-  //    video is ready or the render gives up, so the recipient always gets the
-  //    full CALL_EXPIRY_MS to answer.
-  const generating = await c.env.DB.prepare(
-    `SELECT id, video_job_id, created_at FROM calls
-     WHERE recipient_id = ? AND status = 'pending' AND call_type = 'video'
-       AND video_status = 'generating'
-     ORDER BY created_at DESC
-     LIMIT 5`,
-  )
-    .bind(auth.account.id)
-    .all<{ id: string; video_job_id: string | null; created_at: number }>();
-
-  for (const row of generating.results) {
-    const jobStatus = row.video_job_id
-      ? await getLipSyncJobStatus(c.env, row.video_job_id)
-      : ({ ok: false, error: "missing job id" } as const);
-    let rendered = false;
-    if (jobStatus.ok && jobStatus.status === "COMPLETED" && jobStatus.outputUrl) {
-      const downloaded = await downloadVideoAsset(jobStatus.outputUrl);
-      if (downloaded.ok) {
-        const videoKey = `call-video-cache/${row.id}.mp4`;
-        await putMedia(c.env.MEDIA_KV, videoKey, downloaded.video, downloaded.contentType);
-        await c.env.DB.prepare(
-          "UPDATE calls SET video_kv_key = ?, video_status = 'ready', created_at = ? WHERE id = ?",
-        )
-          .bind(videoKey, now, row.id)
-          .run();
-        rendered = true;
-      }
-    }
-    if (
-      !rendered &&
-      ((jobStatus.ok && jobStatus.status === "FAILED") ||
-        !row.video_job_id ||
-        now - row.created_at > VIDEO_RENDER_TIMEOUT_MS)
-    ) {
-      // Same fallback as when the job could not be started: keep the raw face
-      // clip (video_kv_key already points at it) and ring now.
-      await c.env.DB.prepare(
-        "UPDATE calls SET video_status = 'failed', created_at = ? WHERE id = ?",
-      )
-        .bind(now, row.id)
-        .run();
-    }
-  }
+  // 1) Resolve renders still in flight. Calls do not ring while rendering.
+  await resolveRenderingVideoCalls(c.env, { recipientId: auth.account.id });
 
   // 2) Expire stale ringing calls (never ones still rendering).
   const cutoff = now - CALL_EXPIRY_MS;
@@ -2786,11 +2865,12 @@ app.post("/api/calls/:id/answer", async (c) => {
     return c.json({ error: "Call has expired" }, 409);
   }
 
-  await c.env.DB.prepare(
-    "UPDATE calls SET status = 'answered', answered_at = ? WHERE id = ?",
+  const answered = await c.env.DB.prepare(
+    "UPDATE calls SET status = 'answered', answered_at = ? WHERE id = ? AND status = 'pending' AND created_at >= ?",
   )
-    .bind(now, call.id)
+    .bind(now, call.id, now - CALL_EXPIRY_MS)
     .run();
+  if (!answered.meta.changes) return c.json({ error: "Call is no longer pending" }, 409);
 
   return c.json({
     ok: true,
@@ -2829,11 +2909,12 @@ app.post("/api/calls/:id/decline", async (c) => {
   }
 
   const now = nowMs();
-  await c.env.DB.prepare(
-    "UPDATE calls SET status = 'declined', answered_at = ? WHERE id = ?",
+  const declined = await c.env.DB.prepare(
+    "UPDATE calls SET status = 'declined', answered_at = ? WHERE id = ? AND status = 'pending' AND created_at >= ?",
   )
-    .bind(now, call.id)
+    .bind(now, call.id, now - CALL_EXPIRY_MS)
     .run();
+  if (!declined.meta.changes) return c.json({ error: "Call is no longer pending" }, 409);
 
   return c.json({
     ok: true,
@@ -3228,11 +3309,6 @@ app.post("/api/demo/reset", async (c) => {
   if (c.env.DEMO_MODE !== "1") {
     return c.json({ error: "Demo reset is disabled" }, 403);
   }
-  const secret = c.req.header("X-Demo-Reset-Secret") ?? "";
-  if (!c.env.DEMO_RESET_SECRET || secret !== c.env.DEMO_RESET_SECRET) {
-    return c.json({ error: "Invalid demo reset secret" }, 403);
-  }
-
   const report = await resetDemoState(
     c.env.DB,
     c.env.MEDIA_KV,

@@ -332,19 +332,24 @@ enum class FishOutcomeMode {
 fun ReportedEmailAnimationScreen(
     message: String,
     onContinue: () -> Unit,
+    onBack: () -> Unit,
+    onHome: () -> Unit,
     reduceMotion: Boolean = rememberReducedMotion(),
 ) {
-    FishOutcomeAnimationScreen(
-        mode = FishOutcomeMode.REPORTED,
-        kicker = "SPOTTED IT · +1 POINT",
-        headline = "You dodged the hook!",
-        subtitle = message.ifBlank { "Nice catch! You reported the suspicious email before taking the bait." },
-        buttonText = "Continue",
-        buttonEnabled = true,
-        buttonVariant = SecurityButtonVariant.Primary,
-        onActionClick = onContinue,
-        reduceMotion = reduceMotion,
-    )
+    Box(modifier = Modifier.fillMaxSize()) {
+        FishOutcomeAnimationScreen(
+            mode = FishOutcomeMode.REPORTED,
+            kicker = "SPOTTED IT · +1 POINT",
+            headline = "You dodged the hook!",
+            subtitle = message.ifBlank { "Nice catch! You reported the suspicious email before taking the bait." },
+            buttonText = "Continue",
+            buttonEnabled = true,
+            buttonVariant = SecurityButtonVariant.Primary,
+            onActionClick = onContinue,
+            reduceMotion = reduceMotion,
+        )
+        TopSecurityBar(onBackClick = onBack, onHomeClick = onHome)
+    }
 }
 
 @Composable

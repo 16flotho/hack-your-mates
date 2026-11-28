@@ -6,12 +6,14 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
@@ -22,6 +24,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -48,13 +52,16 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hackyourmates.app.data.AttackLogRow
+import com.hackyourmates.app.data.GroupMemberDto
 import com.hackyourmates.app.data.LearningChapter
 import com.hackyourmates.app.data.LearningModule
 import com.hackyourmates.app.ui.AppUiState
@@ -103,6 +110,9 @@ import com.hackyourmates.app.ui.theme.TealDark
 import com.hackyourmates.app.ui.theme.TealSoft
 import com.hackyourmates.app.ui.theme.White
 import kotlinx.coroutines.delay
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 @Composable
 fun MainTabsScreen(
@@ -118,13 +128,14 @@ fun MainTabsScreen(
     onSubmitReportCode: (String) -> Unit,
     onRecordVoice: () -> Unit,
     onDeleteVoice: () -> Unit,
+    onSetVideoConsent: (groupId: String, enabled: Boolean) -> Unit,
     onUploadAvatarVideo: (android.net.Uri) -> Unit,
     onDeleteAvatar: () -> Unit,
     onSignOut: () -> Unit,
     onClearUnlockBanner: () -> Unit,
     onUpdateBaseUrl: (String) -> Unit,
     onCheckHealth: () -> Unit,
-    onDemoReset: (String) -> Unit,
+    onDemoReset: () -> Unit,
 ) {
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showNewGroupDialog by remember { mutableStateOf(false) }
@@ -142,6 +153,7 @@ fun MainTabsScreen(
                     MainTab.LEARN -> LearnTabContent(
                         uiState = uiState,
                         onOpenLesson = onOpenLesson,
+                        onRetryLearn = { onSelectTab(MainTab.LEARN) },
                         onOpenAttack = {
                             val gid = uiState.activeGroupId ?: uiState.practiceData?.activeGroup?.id ?: ""
                             onOpenAttack(gid)
@@ -175,6 +187,7 @@ fun MainTabsScreen(
                         )
                     }
                     .navigationBarsPadding()
+                    .imePadding()
                     .height(60.dp),
             ) {
                 BottomTabItem(
@@ -212,6 +225,7 @@ fun MainTabsScreen(
                 onDeleteVoice()
                 showSettingsDialog = false
             },
+            onSetVideoConsent = onSetVideoConsent,
             onUploadAvatarVideo = { uri ->
                 onUploadAvatarVideo(uri)
                 showSettingsDialog = false
@@ -304,11 +318,27 @@ private fun BottomTabItem(
 private fun LearnTabContent(
     uiState: AppUiState,
     onOpenLesson: (String) -> Unit,
+    onRetryLearn: () -> Unit,
     onOpenAttack: () -> Unit,
     onClearUnlockBanner: () -> Unit,
 ) {
     val learn = uiState.learnData
-    val demoModules = learn?.demoPath?.takeIf { it.isNotEmpty() } ?: defaultFallbackDemoModules()
+    if (learn == null) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        ) {
+            Text(
+                text = if (uiState.isLoadingLearn) "Loading your lessons…" else "Couldn't load your lessons. Check your connection and try again.",
+                color = Ink,
+            )
+            if (!uiState.isLoadingLearn) {
+                SecurityButton(text = "Try again", onClick = onRetryLearn)
+            }
+        }
+        return
+    }
+    val demoModules = learn.demoPath
     val xp = learn?.xp ?: 0
     val securedCount = learn?.securedCount ?: 0
     val totalCount = learn?.totalCount?.takeIf { it > 0 } ?: demoModules.size
@@ -331,6 +361,10 @@ private fun LearnTabContent(
     ) {
         if (!uiState.bannerMessage.isNullOrBlank()) {
             SecurityBanner(text = uiState.bannerMessage)
+        }
+        if (uiState.learnLoadError) {
+            SecurityBanner(text = "Couldn't refresh lessons. Showing the last loaded progress.")
+            SecurityButton(text = "Try again", onClick = onRetryLearn)
         }
 
         // Stat strip: XP | SECURED | BADGES with dashed vertical dividers and 3dp Ink shadow
@@ -383,8 +417,8 @@ private fun LearnTabContent(
                 if (nextModule?.kind == "mission") {
                     onOpenAttack()
                 } else {
-                    val slug = nextModule?.slug ?: demoModules.first().slug
-                    onOpenLesson(slug)
+                    val slug = nextModule?.slug ?: demoModules.firstOrNull()?.slug
+                    if (slug != null) onOpenLesson(slug)
                 }
             },
         )
@@ -393,59 +427,21 @@ private fun LearnTabContent(
             SecurityBanner(text = "MSN 02 unlocked: Hack your mates is ready!")
         }
 
-        // Demo Path 2-column grid
-        Text(
-            text = "DEMO TRAINING PATH",
-            style = MonoTextStyles.Kicker,
-            color = Teal,
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            demoModules.take(2).forEach { module ->
-                ModuleGridCard(
-                    module = module,
-                    animateUnlock = uiState.justUnlockedMission && module.kind == "mission" && !module.locked,
-                    onClick = {
-                        if (!module.locked) {
-                            if (module.kind == "mission") onOpenAttack() else onOpenLesson(module.slug)
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
+        // Place the demo modules alongside the other lessons in Chapter 1.
+        learn.chapters.forEach { chapter ->
+            val displayedChapter = if (chapter.number == 1) {
+                val demoLessons = demoModules.filter { it.kind != "mission" }
+                chapter.copy(
+                    securedCount = chapter.securedCount + demoLessons.count { it.status == "secured" },
+                    totalCount = chapter.totalCount + demoLessons.size,
+                    modules = demoModules + chapter.modules,
                 )
-            }
-        }
-        if (demoModules.size > 2) {
-            demoModules.drop(2).chunked(2).forEach { rowItems ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    rowItems.forEach { module ->
-                        ModuleGridCard(
-                            module = module,
-                            animateUnlock = false,
-                            onClick = {
-                                if (!module.locked) {
-                                    if (module.kind == "mission") onOpenAttack() else onOpenLesson(module.slug)
-                                }
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    if (rowItems.size == 1) Spacer(Modifier.weight(1f))
-                }
-            }
-        }
-
-        // Collapsible Chapters
-        val chapters = learn?.chapters.orEmpty()
-        chapters.forEach { chapter ->
+            } else chapter
             CollapsibleChapterSection(
-                chapter = chapter,
+                chapter = displayedChapter,
                 onOpenLesson = onOpenLesson,
                 onOpenAttack = onOpenAttack,
+                animateUnlock = uiState.justUnlockedMission,
             )
         }
 
@@ -660,8 +656,9 @@ private fun CollapsibleChapterSection(
     chapter: LearningChapter,
     onOpenLesson: (String) -> Unit,
     onOpenAttack: () -> Unit,
+    animateUnlock: Boolean = false,
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(chapter.number == 1) }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -713,36 +710,24 @@ private fun CollapsibleChapterSection(
                 modifier = Modifier.padding(top = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                chapter.modules.forEach { mod ->
-                    OffsetShadowCard(
-                        borderColor = if (mod.status == "secured") Teal else Line,
-                        contentPadding = PaddingValues(14.dp),
-                        onClick = if (mod.locked) null else {
-                            { if (mod.kind == "mission") onOpenAttack() else onOpenLesson(mod.slug) }
-                        },
+                chapter.modules.chunked(2).forEach { modules ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(mod.code, style = MonoTextStyles.Pill, color = Muted)
-                                Text(mod.title, color = Navy, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                            }
-                            StatusPill(
-                                label = when {
-                                    mod.locked -> "LOCKED"
-                                    mod.status == "secured" -> "SECURED"
-                                    else -> "OPEN"
+                        modules.forEach { module ->
+                            ModuleGridCard(
+                                module = module,
+                                animateUnlock = animateUnlock && module.kind == "mission" && !module.locked,
+                                onClick = {
+                                    if (!module.locked) {
+                                        if (module.kind == "mission") onOpenAttack() else onOpenLesson(module.slug)
+                                    }
                                 },
-                                kind = when {
-                                    mod.locked -> StatusPillKind.Waiting
-                                    mod.status == "secured" -> StatusPillKind.Spotted
-                                    else -> StatusPillKind.Scheduled
-                                },
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
                             )
                         }
+                        if (modules.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
             }
@@ -768,7 +753,6 @@ private fun PracticeTabContent(
     val memberCount = activeGroup?.memberCount?.takeIf { it > 0 } ?: members.size
     val receivingCount = activeGroup?.receivingCount?.takeIf { it > 0 }
         ?: members.count { it.isReceivingExercises }
-    var showAllLogRows by remember { mutableStateOf(false) }
     var reportCode by remember { mutableStateOf("") }
 
     Column(
@@ -1032,8 +1016,8 @@ private fun PracticeTabContent(
                 }
             }
 
-            // Attack Log card
-            val logRows = practice?.attackLog.orEmpty()
+            // The API filters results according to each member's visibility.
+            val latestRows = latestVisibleAttack(practice?.attackLog.orEmpty())
             OffsetShadowCard(borderColor = Line) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1041,54 +1025,31 @@ private fun PracticeTabContent(
                 ) {
                     TargetIcon(tint = Coral, size = 18.dp)
                     Text(
-                        text = "Attack log",
+                        text = "Latest attack",
                         color = Navy,
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 18.sp,
                     )
                 }
                 Spacer(Modifier.height(6.dp))
-                val hooked = logRows.count { it.outcome == "clicked" }
-                val spotted = logRows.count { it.outcome == "reported" }
-                Text(
-                    text = "$hooked took the bait · $spotted spotted it",
-                    color = Muted,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Spacer(Modifier.height(12.dp))
-
-                if (logRows.isEmpty()) {
+                if (latestRows.isEmpty()) {
                     Text(
-                        text = "No attacks logged yet in ${activeGroup.name}. Launch one above to test your group.",
+                        text = "No visible attacks yet in ${activeGroup.name}. Launch one above to test your group.",
                         color = Muted,
                         fontSize = 14.sp,
                     )
                 } else {
-                    val visibleRows = if (showAllLogRows) logRows else logRows.take(6)
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        visibleRows.forEach { row ->
-                            val isLauncher = row.isLauncher || (row.launcherId == uiState.user?.id)
-                            AttackLogItem(
-                                row = row,
-                                isLauncher = isLauncher,
-                                onClick = if (isLauncher && !row.isTestRun) {
-                                    { onOpenBites(row.exerciseId) }
-                                } else {
-                                    null
-                                },
-                            )
-                        }
-                    }
-                    if (logRows.size > 6) {
-                        Spacer(Modifier.height(8.dp))
-                        TextButton(onClick = { showAllLogRows = !showAllLogRows }) {
-                            Text(
-                                text = if (showAllLogRows) "Show fewer" else "Show more (${logRows.size - 6} older)",
-                                color = Teal,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
+                    Text(
+                        text = if (latestRows.first().isTestRun) "Latest visible attack · Test run" else "Latest visible attack",
+                        color = Muted,
+                        fontSize = 12.sp,
+                    )
+                }
+                if (members.isNotEmpty()) LatestAttackGraph(members, latestRows)
+                val latest = latestRows.firstOrNull()
+                if (latest != null && (latest.isLauncher || latest.launcherId == uiState.user?.id) && !latest.isTestRun) {
+                    TextButton(onClick = { onOpenBites(latest.exerciseId) }) {
+                        Text("View live bites", color = Teal, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -1222,100 +1183,94 @@ private fun PracticeTabContent(
     }
 }
 
-@Composable
-private fun AttackLogItem(
-    row: AttackLogRow,
-    isLauncher: Boolean,
-    onClick: (() -> Unit)?,
-) {
-    val stateBarColor = when (row.outcome) {
-        "clicked" -> Coral
-        "reported" -> Teal
-        "scheduled" -> BlueBorder
-        "failed" -> Color(0xFFE5A397)
-        else -> Color(0xFFB9C1BD)
-    }
-    val (pillLabel, pillKind) = when {
-        row.isTestRun -> "TEST RUN" to StatusPillKind.Test
-        row.outcome == "clicked" -> "TOOK THE BAIT" to StatusPillKind.Hooked
-        row.outcome == "reported" -> "SPOTTED IT" to StatusPillKind.Spotted
-        row.deliveryStatus == "failed" -> "FAILED" to StatusPillKind.Failed
-        row.deliveryStatus == "scheduled" -> "SCHEDULED" to StatusPillKind.Scheduled
-        else -> "WAITING" to StatusPillKind.Waiting
-    }
-    val timeLabel = row.timeAgo.ifBlank {
-        if (row.createdAt > 0L) {
-            val mins = ((System.currentTimeMillis() - row.createdAt) / 60_000L).coerceAtLeast(0L)
-            when {
-                mins < 1L -> "just now"
-                mins < 60L -> "${mins}m ago"
-                else -> "${mins / 60L}h ago"
-            }
-        } else {
-            "just now"
-        }
-    }
+internal fun latestVisibleAttack(rows: List<AttackLogRow>): List<AttackLogRow> {
+    val latest = rows.maxByOrNull { it.createdAt } ?: return emptyList()
+    return rows.filter { it.exerciseId == latest.exerciseId }
+}
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(White)
-            .border(2.dp, Line, RoundedCornerShape(8.dp))
-            .drawBehind {
-                drawRect(
-                    color = stateBarColor,
-                    topLeft = Offset.Zero,
-                    size = androidx.compose.ui.geometry.Size(6.dp.toPx(), size.height),
-                )
+private fun attackOutcome(row: AttackLogRow): Pair<Color, String> = when {
+    row.outcome == "clicked" -> Coral to "Phished"
+    row.outcome == "reported" -> Teal to "Reported"
+    row.deliveryStatus == "failed" -> ErrorText to "Failed"
+    row.deliveryStatus == "scheduled" -> BlueBorder to "Scheduled"
+    else -> Muted to "Waiting"
+}
+
+@Composable
+private fun LatestAttackGraph(members: List<GroupMemberDto>, rows: List<AttackLogRow>) {
+    // Keep former members in the graph if they appear in the visible attack.
+    val participants = (members.map { it.id to it.name } + rows.flatMap {
+        listOf(it.launcherId to it.launcherName, it.recipientId to it.recipientName)
+    }).distinctBy { it.first }
+    if (participants.isEmpty()) return
+    val attack = rows.firstOrNull()
+
+    Column {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val graphSize = maxOf(maxWidth, 280.dp, (participants.size * 55).dp)
+            val radius = graphSize / 2 - 48.dp
+            val positions = participants.indices.map { index ->
+                val angle = -Math.PI / 2 + 2 * Math.PI * index / participants.size
+                Pair(graphSize / 2 + radius * cos(angle).toFloat(), graphSize / 2 + radius * sin(angle).toFloat())
             }
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(start = 14.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    text = row.launcherName,
-                    color = Navy,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                ArrowRightIcon(tint = Muted, size = 14.dp)
-                Text(
-                    text = row.recipientName,
-                    color = Navy,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (isLauncher && !row.isTestRun) {
-                Text(
-                    text = "Tap for live bites",
-                    style = MonoTextStyles.Pill,
-                    color = Teal,
-                    fontSize = 10.sp,
-                )
+            Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                Box(Modifier.size(graphSize)) {
+                    Canvas(Modifier.matchParentSize()) {
+                        val center = Offset(size.width / 2, size.height / 2)
+                        drawCircle(Line, radius = radius.toPx(), center = center, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()))
+                        val fromIndex = participants.indexOfFirst { it.first == attack?.launcherId }
+                        if (fromIndex >= 0) {
+                            val from = Offset(positions[fromIndex].first.toPx(), positions[fromIndex].second.toPx())
+                            rows.forEach { row ->
+                                val toIndex = participants.indexOfFirst { it.first == row.recipientId }
+                                if (toIndex >= 0 && toIndex != fromIndex) {
+                                    val to = Offset(positions[toIndex].first.toPx(), positions[toIndex].second.toPx())
+                                    val dx = to.x - from.x
+                                    val dy = to.y - from.y
+                                    val length = sqrt(dx * dx + dy * dy)
+                                    val ux = dx / length
+                                    val uy = dy / length
+                                    val start = Offset(from.x + ux * 20.dp.toPx(), from.y + uy * 20.dp.toPx())
+                                    val end = Offset(to.x - ux * 21.dp.toPx(), to.y - uy * 21.dp.toPx())
+                                    val color = attackOutcome(row).first
+                                    drawLine(color, start, end, strokeWidth = 3.dp.toPx())
+                                    val arrowLength = 9.dp.toPx()
+                                    val arrowWidth = 5.dp.toPx()
+                                    val arrow = Path().apply {
+                                        moveTo(end.x, end.y)
+                                        lineTo(end.x - ux * arrowLength - uy * arrowWidth, end.y - uy * arrowLength + ux * arrowWidth)
+                                        lineTo(end.x - ux * arrowLength + uy * arrowWidth, end.y - uy * arrowLength - ux * arrowWidth)
+                                        close()
+                                    }
+                                    drawPath(arrow, color)
+                                }
+                            }
+                        }
+                    }
+                    participants.forEachIndexed { index, (id, name) ->
+                        val outcome = rows.firstOrNull { it.recipientId == id }
+                        val isAttacker = id == attack?.launcherId
+                        val color = if (isAttacker) Navy else outcome?.let { attackOutcome(it).first } ?: Line
+                        Column(
+                            modifier = Modifier.width(80.dp).offset(x = positions[index].first - 40.dp, y = positions[index].second - 18.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Box(
+                                modifier = Modifier.size(36.dp).background(if (isAttacker || outcome != null) color else White, CircleShape).border(2.dp, color, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(name.trim().firstOrNull()?.uppercase() ?: "?", color = if (isAttacker || outcome != null) White else Navy, fontWeight = FontWeight.Bold)
+                            }
+                            Text(name, color = Navy, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                            val label = if (isAttacker) "Attacker" else outcome?.let { attackOutcome(it).second }
+                            if (label != null) Text(label, color = color, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                    }
+                }
             }
         }
-        Spacer(Modifier.width(8.dp))
-        Column(horizontalAlignment = Alignment.End) {
-            StatusPill(label = pillLabel, kind = pillKind)
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = timeLabel,
-                style = MonoTextStyles.Timestamp,
-                color = Muted,
-                fontSize = 11.sp,
-            )
+        if (attack != null && participants.size > 5) {
+            Text("Swipe to see everyone", color = Muted, fontSize = 11.sp)
         }
     }
 }
@@ -1325,6 +1280,7 @@ private fun AccountSettingsDialog(
     uiState: AppUiState,
     onRecordVoice: () -> Unit,
     onDeleteVoice: () -> Unit,
+    onSetVideoConsent: (groupId: String, enabled: Boolean) -> Unit,
     onUploadAvatarVideo: (android.net.Uri) -> Unit,
     onDeleteAvatar: () -> Unit,
     onOpenServerTools: () -> Unit,
@@ -1335,6 +1291,9 @@ private fun AccountSettingsDialog(
         uiState.user?.hasVoiceClone == true
     val hasAvatar = uiState.practiceData?.effectiveHasAvatarClone == true ||
         uiState.user?.hasAvatarClone == true
+
+    val videoGroup = uiState.practiceData?.activeGroup
+    val videoOn = uiState.practiceData?.hasVideoConsent == true
 
     val context = androidx.compose.ui.platform.LocalContext.current
     var pendingCaptureUri by remember { mutableStateOf<android.net.Uri?>(null) }
@@ -1405,11 +1364,27 @@ private fun AccountSettingsDialog(
                     style = MonoTextStyles.Kicker,
                     color = Teal,
                 )
+                if (videoGroup != null) {
+                    com.hackyourmates.app.ui.components.ConsentToggleCard(
+                        title = "Use my face in ${videoGroup.name}",
+                        description = "Allow practice video calls in this group to use your face and voice. Turn off anytime.",
+                        checked = videoOn,
+                        onCheckedChange = { onSetVideoConsent(videoGroup.id, it) },
+                        icon = {
+                            com.hackyourmates.app.ui.components.VideoIcon(
+                                tint = if (videoOn) Teal else Ink,
+                                size = 22.dp,
+                            )
+                        },
+                        enabled = !uiState.isLoading,
+                    )
+                }
                 Text(
-                    text = if (hasAvatar) {
-                        "Your face video sample is active for group-only video calls."
-                    } else {
-                        "No face video sample stored yet. Record or upload a 10s clip."
+                    text = when {
+                        hasAvatar && videoOn -> "Your face video sample is active for group-only video calls."
+                        hasAvatar -> "A face video sample is stored, but this group may not use it."
+                        videoOn -> "No face video sample stored yet. Record or upload a 10s clip."
+                        else -> "Turn on the choice above to add a face video."
                     },
                     color = Muted,
                     fontSize = 13.sp,
@@ -1426,6 +1401,7 @@ private fun AccountSettingsDialog(
                         pendingCaptureUri = uri
                         captureVideoLauncher.launch(uri)
                     },
+                    enabled = videoOn && !uiState.isUploadingAvatar,
                     variant = SecurityButtonVariant.Primary,
                     compact = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -1433,6 +1409,7 @@ private fun AccountSettingsDialog(
                 SecurityButton(
                     text = "Choose video file",
                     onClick = { pickVideoLauncher.launch("video/*") },
+                    enabled = videoOn && !uiState.isUploadingAvatar,
                     variant = SecurityButtonVariant.Secondary,
                     compact = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -1540,29 +1517,3 @@ private object StrokeCompat {
         pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f),
     )
 }
-
-private fun defaultFallbackDemoModules(): List<LearningModule> = listOf(
-    LearningModule(
-        slug = "mod-01-spot-phishing",
-        code = "MOD 01",
-        title = "Spot the phishing email",
-        kind = "lesson",
-        icon = "mail",
-        status = "not_started",
-        locked = false,
-        content = listOf(
-            "Scammers borrow a familiar university name and create urgency so you tap before checking.",
-            "Always inspect the sender domain and hover or hold the link before logging in.",
-        ),
-    ),
-    LearningModule(
-        slug = "msn-02-hack-mates",
-        code = "MSN 02",
-        title = "Hack your mates",
-        kind = "mission",
-        icon = "target",
-        status = "not_started",
-        locked = true,
-        lockReason = "Secure MOD 01 first",
-    ),
-)

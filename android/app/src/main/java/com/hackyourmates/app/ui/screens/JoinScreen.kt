@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,6 +36,7 @@ import androidx.compose.ui.unit.sp
 import com.hackyourmates.app.ui.AppUiState
 import com.hackyourmates.app.ui.components.ArrowRightIcon
 import com.hackyourmates.app.ui.components.DotGridBackground
+import com.hackyourmates.app.ui.components.ConsentToggleCard
 import com.hackyourmates.app.ui.components.OffsetShadowCard
 import com.hackyourmates.app.ui.components.SecurityBanner
 import com.hackyourmates.app.ui.components.SecurityButton
@@ -56,11 +58,13 @@ fun JoinScreen(
     uiState: AppUiState,
     onLoadInvite: (String) -> Unit,
     onBack: () -> Unit,
-    onSubmitJoin: (name: String, email: String, phone: String?) -> Unit,
+    onHome: () -> Unit,
+    onSubmitJoin: (name: String, email: String, phone: String?, attackOptIn: Boolean) -> Unit,
 ) {
     var name by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
+    var attackOptIn by remember { mutableStateOf(false) }
 
     LaunchedEffect(inviteCode) {
         onLoadInvite(inviteCode)
@@ -72,12 +76,13 @@ fun JoinScreen(
 
     DotGridBackground {
         Column(modifier = Modifier.fillMaxSize()) {
-            TopSecurityBar(onBackClick = onBack)
+            TopSecurityBar(onBackClick = onBack, onHomeClick = onHome)
 
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .navigationBarsPadding()
+                    .imePadding()
                     .verticalScroll(rememberScrollState())
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -211,9 +216,17 @@ fun JoinScreen(
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                             )
                             Spacer(Modifier.height(18.dp))
+                            ConsentToggleCard(
+                                title = "Receive practice attacks from this group",
+                                description = "Friends in $groupName can send you simulated phishing emails to test your scam radar. Optional, off by default, and you can change it anytime.",
+                                checked = attackOptIn,
+                                onCheckedChange = { attackOptIn = it },
+                                icon = { ShieldIcon(tint = if (attackOptIn) Teal else Ink, size = 22.dp, checked = true) },
+                            )
+                            Spacer(Modifier.height(18.dp))
                             SecurityButton(
                                 text = if (uiState.isLoading) "Joining..." else "Let's start",
-                                onClick = { onSubmitJoin(name, email, phone.ifBlank { null }) },
+                                onClick = { onSubmitJoin(name, email, phone.ifBlank { null }, attackOptIn) },
                                 enabled = name.isNotBlank() && email.isNotBlank() && !uiState.isLoading,
                                 modifier = Modifier.fillMaxWidth(),
                                 trailingIcon = { ArrowRightIcon(tint = White, size = 18.dp) },
@@ -225,7 +238,7 @@ fun JoinScreen(
                             ) {
                                 ShieldIcon(tint = Teal, size = 16.dp, checked = true)
                                 Text(
-                                    text = "Joining a group does not opt you into practice attacks yet. You choose consent next.",
+                                    text = "Joining a group only opts you into practice attacks if you switch the option above on.",
                                     color = Muted,
                                     fontSize = 12.sp,
                                     lineHeight = 17.sp,

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -73,6 +74,7 @@ fun AttackScreen(
     uiState: AppUiState,
     onRefreshPractice: (String) -> Unit,
     onBack: () -> Unit,
+    onHome: () -> Unit,
     onLaunchExercise: (CreateExerciseRequest) -> Unit,
 ) {
     LaunchedEffect(groupId) {
@@ -86,11 +88,10 @@ fun AttackScreen(
         practice?.members?.filter { it.isReceivingExercises && !it.isSelf }.orEmpty()
     }
 
-    val hasVoiceClone = practice?.effectiveHasVoiceClone == true ||
-        uiState.user?.hasVoiceClone == true
-    val hasAvatarClone = practice?.effectiveHasAvatarClone == true ||
-        uiState.user?.hasAvatarClone == true
-    val canUseVideoCall = hasVoiceClone && hasAvatarClone
+    val hasVoiceClone = practice?.effectiveHasVoiceConsent == true &&
+        (practice.effectiveHasVoiceClone || uiState.user?.hasVoiceClone == true)
+    val canUseVoiceCall = practice?.canUseVoiceCall == true
+    val canUseVideoCall = practice?.canUseVideoCall == true
 
     var selectedScenario by remember(practice?.recommendedScenario) {
         mutableStateOf(
@@ -98,11 +99,11 @@ fun AttackScreen(
                 ?: "university-account-reverification",
         )
     }
-    var selectedChannel by remember(canUseVideoCall, hasVoiceClone) {
+    var selectedChannel by remember(canUseVideoCall, canUseVoiceCall) {
         mutableStateOf(
             when {
                 canUseVideoCall -> "video_call"
-                hasVoiceClone -> "voice_call"
+                canUseVoiceCall -> "voice_call"
                 else -> "email"
             },
         )
@@ -118,12 +119,17 @@ fun AttackScreen(
 
     DotGridBackground {
         Column(modifier = Modifier.fillMaxSize()) {
-            TopSecurityBar(accountName = uiState.user?.name, onBackClick = onBack)
+            TopSecurityBar(
+                accountName = uiState.user?.name,
+                onBackClick = onBack,
+                onHomeClick = onHome,
+            )
 
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .navigationBarsPadding()
+                    .imePadding()
                     .verticalScroll(rememberScrollState())
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -214,7 +220,7 @@ fun AttackScreen(
                         subtitle = if (canUseVideoCall) {
                             "Plays an in-app video call with your face & cloned voice right before the email."
                         } else {
-                            "Requires voice clone + face video sample in Settings."
+                            "Requires your voice clone, a face video, and consent to use both in this group."
                         },
                         selected = selectedChannel == "video_call" && canUseVideoCall,
                         enabled = canUseVideoCall,
@@ -224,22 +230,22 @@ fun AttackScreen(
                     Spacer(Modifier.height(8.dp))
                     // Channel option 2: Email + voice call from you
                     ChannelOptionCard(
-                        title = "Email + voice call from you",
+                        title = "Email + voice call",
                         subtitle = if (hasVoiceClone) {
                             "Plays an in-app call in your cloned voice right before the email."
                         } else {
-                            "Requires voice consent and interview voice sample."
+                            "Uses a default voice; no voice cloning needed."
                         },
-                        selected = selectedChannel == "voice_call" && hasVoiceClone,
-                        enabled = hasVoiceClone,
-                        onClick = { if (hasVoiceClone) selectedChannel = "voice_call" },
-                        icon = { PhoneIcon(tint = if (hasVoiceClone) Ink else Muted, size = 18.dp) },
+                        selected = selectedChannel == "voice_call" && canUseVoiceCall,
+                        enabled = canUseVoiceCall,
+                        onClick = { if (canUseVoiceCall) selectedChannel = "voice_call" },
+                        icon = { PhoneIcon(tint = if (canUseVoiceCall) Ink else Muted, size = 18.dp) },
                     )
                     Spacer(Modifier.height(8.dp))
                     ChannelOptionCard(
                         title = "Email only",
                         subtitle = "Sends the look-alike university email without an in-app call.",
-                        selected = selectedChannel == "email" || !hasVoiceClone,
+                        selected = selectedChannel == "email",
                         enabled = true,
                         onClick = { selectedChannel = "email" },
                         icon = { MailIcon(tint = Ink, size = 18.dp) },
@@ -393,7 +399,7 @@ fun AttackScreen(
                     val channels = when {
                         selectedChannel == "video_call" && canUseVideoCall ->
                             listOf("email", "video_call")
-                        selectedChannel == "voice_call" && hasVoiceClone ->
+                        selectedChannel == "voice_call" && canUseVoiceCall ->
                             listOf("email", "voice_call")
                         else -> listOf("email")
                     }

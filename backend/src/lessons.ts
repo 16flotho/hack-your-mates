@@ -1,3 +1,5 @@
+import { RESTORED_CHAPTERS } from "./restored-lessons";
+
 export interface LessonQuestion {
   id: string;
   kind: "choice" | "spot";
@@ -100,7 +102,7 @@ const DEMO_PATH_LESSONS: LessonDefinition[] = [
   },
 ];
 
-const CHAPTER_DEFINITIONS: ChapterDefinition[] = [
+const DEMO_CHAPTER_DEFINITIONS: ChapterDefinition[] = [
   {
     slug: "spot-the-bait",
     number: 1,
@@ -359,6 +361,17 @@ const CHAPTER_DEFINITIONS: ChapterDefinition[] = [
     ],
   },
 ];
+
+const callsFromFriends = DEMO_CHAPTER_DEFINITIONS
+  .flatMap((chapter) => chapter.lessons)
+  .find((lesson) => lesson.slug === "calls-from-friends")!;
+
+const CHAPTER_DEFINITIONS: ChapterDefinition[] = RESTORED_CHAPTERS.map((chapter) => {
+  if (chapter.slug !== "ai-fakes") return chapter;
+  const lessons = [...chapter.lessons];
+  lessons.splice(lessons.length - 1, 0, { ...callsFromFriends, code: "CH 4.5" });
+  return { ...chapter, lessons };
+});
 
 export const ALL_LESSONS: LessonDefinition[] = [
   ...DEMO_PATH_LESSONS,

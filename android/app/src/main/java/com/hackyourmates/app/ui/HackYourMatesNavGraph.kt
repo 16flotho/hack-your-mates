@@ -24,7 +24,6 @@ import com.hackyourmates.app.ui.components.ReportedEmailAnimationScreen
 import com.hackyourmates.app.ui.screens.AttackScreen
 import com.hackyourmates.app.ui.screens.AuthHomeScreen
 import com.hackyourmates.app.ui.screens.BitesScreen
-import com.hackyourmates.app.ui.screens.ConsentScreen
 import com.hackyourmates.app.ui.screens.IncomingCallOverlay
 import com.hackyourmates.app.ui.screens.JoinScreen
 import com.hackyourmates.app.ui.screens.LessonScreen
@@ -36,7 +35,6 @@ import com.hackyourmates.app.ui.screens.VoiceInterviewScreen
 object Routes {
     const val AUTH_HOME = "auth_home"
     const val JOIN = "join/{code}"
-    const val CONSENT = "consent/{groupId}?groupName={groupName}"
     const val INTERVIEW = "interview/{groupId}"
     const val PLAN = "plan"
     const val MAIN_TABS = "main_tabs"
@@ -46,8 +44,6 @@ object Routes {
     const val EXERCISE_DEBRIEF = "exercise/{token}"
 
     fun join(code: String) = "join/${Uri.encode(code)}"
-    fun consent(groupId: String, groupName: String) =
-        "consent/${Uri.encode(groupId)}?groupName=${Uri.encode(groupName)}"
 
     fun interview(groupId: String) = "interview/${Uri.encode(groupId)}"
     fun lesson(slug: String) = "lesson/${Uri.encode(slug)}"
@@ -104,6 +100,17 @@ fun HackYourMatesAppRoot(
         }
     }
 
+    val navigateHome = {
+        val homeRoute = if (uiState.isSignedIn) Routes.MAIN_TABS else Routes.AUTH_HOME
+        navController.navigate(homeRoute) {
+            popUpTo(0) { inclusive = true }
+            launchSingleTop = true
+        }
+    }
+    val navigateBackOrHome = {
+        if (!navController.popBackStack()) navigateHome()
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         NavHost(
             navController = navController,
@@ -116,8 +123,8 @@ fun HackYourMatesAppRoot(
                         viewModel.clearNotices()
                         navController.navigate(Routes.join(code))
                     },
-                    onSignIn = { email, password ->
-                        viewModel.signIn(email, password) {
+                    onSignIn = { email ->
+                        viewModel.signIn(email) {
                             navController.navigate(Routes.MAIN_TABS) {
                                 popUpTo(Routes.AUTH_HOME) { inclusive = true }
                             }
@@ -125,7 +132,7 @@ fun HackYourMatesAppRoot(
                     },
                     onUpdateBaseUrl = viewModel::updateBaseUrl,
                     onCheckHealth = viewModel::checkServerHealth,
-                    onDemoReset = { secret -> viewModel.triggerDemoReset(secret) },
+                    onDemoReset = { viewModel.triggerDemoReset() },
                 )
             }
 
@@ -138,36 +145,15 @@ fun HackYourMatesAppRoot(
                     inviteCode = code,
                     uiState = uiState,
                     onLoadInvite = viewModel::loadInvite,
-                    onBack = { navController.popBackStack() },
-                    onSubmitJoin = { name, email, phone ->
-                        viewModel.submitJoin(code, name, email, phone) { groupId, _, groupName ->
-                            navController.navigate(Routes.consent(groupId, groupName)) {
-                                popUpTo(Routes.AUTH_HOME) { inclusive = true }
-                            }
-                        }
-                    },
-                )
-            }
-
-            composable(
-                route = Routes.CONSENT,
-                arguments = listOf(
-                    navArgument("groupId") { type = NavType.StringType },
-                    navArgument("groupName") {
-                        type = NavType.StringType
-                        defaultValue = "Uni crew"
-                    },
-                ),
-            ) { entry ->
-                val groupId = entry.arguments?.getString("groupId").orEmpty()
-                val groupName = entry.arguments?.getString("groupName").orEmpty().ifBlank { "Uni crew" }
-                ConsentScreen(
-                    groupName = groupName,
-                    uiState = uiState,
-                    onContinue = { exerciseConsent, voiceConsent, videoConsent ->
-                        viewModel.submitConsent(groupId, exerciseConsent, voiceConsent, videoConsent) {
-                            navController.navigate(Routes.interview(groupId)) {
-                                popUpTo(Routes.CONSENT) { inclusive = true }
+                    onBack = navigateBackOrHome,
+                    onHome = navigateHome,
+                    onSubmitJoin = { name, email, phone, attackOptIn ->
+                        viewModel.submitJoin(code, name, email, phone) { groupId, _, _ ->
+                            // Save the attack opt-in from the data form, then go to the voice interview.
+                            viewModel.submitConsent(groupId, attackOptIn, false) {
+                                navController.navigate(Routes.interview(groupId)) {
+                                    popUpTo(Routes.AUTH_HOME) { inclusive = true }
+                                }
                             }
                         }
                     },
@@ -182,6 +168,8 @@ fun HackYourMatesAppRoot(
                 VoiceInterviewScreen(
                     groupId = groupId,
                     uiState = uiState,
+                    onBack = navigateBackOrHome,
+                    onHome = navigateHome,
                     onLoadQuestions = viewModel::loadInterviewQuestions,
                     onReplayQuestionTts = viewModel::playCurrentQuestionTts,
                     onStartRecording = viewModel::startRecordingAnswer,
@@ -199,6 +187,7 @@ fun HackYourMatesAppRoot(
                             }
                         }
                     },
+                    onSetVoiceConsent = viewModel::setVoiceConsent,
                     onStopAudio = viewModel::stopInterviewAudio,
                 )
             }
@@ -206,7 +195,13 @@ fun HackYourMatesAppRoot(
             composable(Routes.PLAN) {
                 PlanScreen(
                     uiState = uiState,
+                    groupId = uiState.onboardingGroupId.ifBlank {
+                        uiState.activeGroupId ?: uiState.practiceData?.activeGroup?.id.orEmpty()
+                    },
+                    onSetVideoConsent = viewModel::setVideoConsent,
                     onUploadAvatarVideo = viewModel::uploadAvatarVideo,
+                    onBack = navigateBackOrHome,
+                    onHome = navigateHome,
                     onLetsGo = {
                         viewModel.refreshSessionAndTabs()
                         viewModel.setTab(MainTab.LEARN)
@@ -241,16 +236,10 @@ fun HackYourMatesAppRoot(
                             ?: uiState.practiceData?.activeGroup?.id
                             ?: uiState.user?.groups?.firstOrNull()?.id
                             ?: "grp-unicrew"
-                        val groupName = uiState.practiceData?.activeGroup?.name ?: "Uni crew"
-                        val hasVoiceConsent = uiState.practiceData?.effectiveHasVoiceConsent == true ||
-                            uiState.voiceConsent
-                        if (hasVoiceConsent) {
-                            navController.navigate(Routes.interview(groupId))
-                        } else {
-                            navController.navigate(Routes.consent(groupId, groupName))
-                        }
+                        navController.navigate(Routes.interview(groupId))
                     },
                     onDeleteVoice = viewModel::deleteVoiceClone,
+                    onSetVideoConsent = viewModel::setVideoConsent,
                     onUploadAvatarVideo = viewModel::uploadAvatarVideo,
                     onDeleteAvatar = viewModel::deleteAvatarClone,
                     onSignOut = {
@@ -263,7 +252,15 @@ fun HackYourMatesAppRoot(
                     onClearUnlockBanner = viewModel::clearUnlockedBanner,
                     onUpdateBaseUrl = viewModel::updateBaseUrl,
                     onCheckHealth = viewModel::checkServerHealth,
-                    onDemoReset = { secret -> viewModel.triggerDemoReset(secret) },
+                    onDemoReset = {
+                        viewModel.triggerDemoReset {
+                            viewModel.signOut {
+                                navController.navigate(Routes.AUTH_HOME) {
+                                    popUpTo(0) { inclusive = true }
+                                }
+                            }
+                        }
+                    },
                 )
             }
 
@@ -273,12 +270,13 @@ fun HackYourMatesAppRoot(
             ) { entry ->
                 val slug = entry.arguments?.getString("slug").orEmpty()
                 LessonScreen(
+                    onHome = navigateHome,
                     slug = slug,
                     uiState = uiState,
-                    onBack = { navController.popBackStack() },
+                    onBack = navigateBackOrHome,
                     onCompleteLesson = { lessonSlug, answers, correctCount ->
                         viewModel.completeLesson(lessonSlug, answers, correctCount) {
-                            navController.popBackStack()
+                            navigateBackOrHome()
                         }
                     },
                 )
@@ -298,7 +296,8 @@ fun HackYourMatesAppRoot(
                     groupId = groupId,
                     uiState = uiState,
                     onRefreshPractice = { gid -> viewModel.refreshPractice(gid.ifBlank { null }) },
-                    onBack = { navController.popBackStack() },
+                    onBack = navigateBackOrHome,
+                    onHome = navigateHome,
                     onLaunchExercise = { request ->
                         if (request.isTestRun) {
                             viewModel.launchExercise(request) { _, testToken ->
@@ -341,6 +340,7 @@ fun HackYourMatesAppRoot(
                             popUpTo(Routes.MAIN_TABS) { inclusive = true }
                         }
                     },
+                    onHome = navigateHome,
                 )
             }
 
@@ -360,6 +360,8 @@ fun HackYourMatesAppRoot(
                     onSetStep = viewModel::setDebriefStep,
                     onSetWhyCard = viewModel::setWhyCardIndex,
                     onAnswerNextTime = viewModel::answerNextTimeQuestion,
+                    onBack = navigateBackOrHome,
+                    onHome = navigateHome,
                     onGoToPlan = {
                         if (uiState.isSignedIn) {
                             viewModel.refreshLearn()
@@ -386,6 +388,7 @@ fun HackYourMatesAppRoot(
                 onAccept = viewModel::acceptIncomingCall,
                 onDecline = viewModel::declineIncomingCall,
                 onDismissEnded = viewModel::dismissEndedCall,
+                onHome = navigateHome,
             )
         }
 
@@ -395,6 +398,12 @@ fun HackYourMatesAppRoot(
             ReportedEmailAnimationScreen(
                 message = reportedMsg,
                 onContinue = viewModel::dismissReportedAnimation,
+                onBack = viewModel::dismissReportedAnimation,
+                onHome = {
+                    viewModel.dismissReportedAnimation()
+                    viewModel.setTab(MainTab.LEARN)
+                    navigateHome()
+                },
             )
         }
     }

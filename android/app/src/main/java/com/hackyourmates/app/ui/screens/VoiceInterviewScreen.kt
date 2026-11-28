@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -48,6 +49,7 @@ import androidx.core.content.ContextCompat
 import com.hackyourmates.app.ui.AppUiState
 import com.hackyourmates.app.ui.components.ArrowRightIcon
 import com.hackyourmates.app.ui.components.DotGridBackground
+import com.hackyourmates.app.ui.components.ConsentToggleCard
 import com.hackyourmates.app.ui.components.MicIcon
 import com.hackyourmates.app.ui.components.OffsetShadowCard
 import com.hackyourmates.app.ui.components.SecurityBanner
@@ -74,11 +76,14 @@ import com.hackyourmates.app.ui.theme.White
 fun VoiceInterviewScreen(
     groupId: String,
     uiState: AppUiState,
+    onBack: () -> Unit,
+    onHome: () -> Unit,
     onLoadQuestions: (String) -> Unit,
     onReplayQuestionTts: () -> Unit,
     onStartRecording: () -> Unit,
     onStopAndUploadRecording: () -> Unit,
     onSubmitTypedAnswer: (String) -> Unit,
+    onSetVoiceConsent: (groupId: String, enabled: Boolean) -> Unit = { _, _ -> },
     onStopAudio: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -121,12 +126,17 @@ fun VoiceInterviewScreen(
 
     DotGridBackground {
         Column(modifier = Modifier.fillMaxSize()) {
-            TopSecurityBar(accountName = uiState.user?.name)
+            TopSecurityBar(
+                accountName = uiState.user?.name,
+                onBackClick = onBack,
+                onHomeClick = onHome,
+            )
 
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .navigationBarsPadding()
+                    .imePadding()
                     .verticalScroll(rememberScrollState())
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -172,6 +182,17 @@ fun VoiceInterviewScreen(
                         isAlert = true,
                     )
                 }
+
+                // Voice-for-attacks opt-in (off by default, must be switched on before recording)
+                val voiceOn = uiState.voiceConsent || uiState.practiceData?.effectiveHasVoiceConsent == true
+                ConsentToggleCard(
+                    title = "Use my voice for practice calls to this group",
+                    description = "We record your answers and create a voice clone with ElevenLabs. Only exercises inside this group can use it, never external callers. Optional: leave this off to use a default voice, or delete your voice anytime.",
+                    checked = voiceOn,
+                    onCheckedChange = { onSetVoiceConsent(groupId, it) },
+                    icon = { MicIcon(tint = if (voiceOn) Teal else Ink, size = 22.dp) },
+                    enabled = !uiState.isLoading && !uiState.isRecordingAnswer && !uiState.isUploadingAnswer,
+                )
 
                 // Question prompt card
                 OffsetShadowCard(
@@ -298,7 +319,7 @@ fun VoiceInterviewScreen(
                             Text(
                                 text = if (uiState.isRecordingAnswer) {
                                     "Tap again when you finish answering"
-                                } else if (uiState.voiceConsent) {
+                                } else if (voiceOn) {
                                     "Your answers tailor your plan and create your group voice sample."
                                 } else {
                                     "Your answers tailor your training plan (voice cloning is off)."
