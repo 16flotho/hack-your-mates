@@ -1217,14 +1217,14 @@ private fun LatestAttackGraph(members: List<GroupMemberDto>, rows: List<AttackLo
                                     val dx = to.x - from.x
                                     val dy = to.y - from.y
                                     val length = sqrt(dx * dx + dy * dy)
-                                    // Long chords (passing near the centre) bow outward so they fan apart;
-                                    // short chords to neighbours bow inward so they don't sit on the ring.
+                                    // Long chords (passing near the centre) bow inward toward the middle;
+                                    // short chords to neighbours bow outward along the ring.
                                     val mid = Offset((from.x + to.x) / 2, (from.y + to.y) / 2)
                                     var nx = -dy / length
                                     var ny = dx / length
                                     val outward = (mid.x - center.x) * nx + (mid.y - center.y) * ny >= 0f
                                     val midDist = sqrt((mid.x - center.x) * (mid.x - center.x) + (mid.y - center.y) * (mid.y - center.y))
-                                    val bowOutward = midDist < radius.toPx() * 0.6f
+                                    val bowOutward = midDist >= radius.toPx() * 0.6f
                                     if (outward != bowOutward) {
                                         nx = -nx
                                         ny = -ny
