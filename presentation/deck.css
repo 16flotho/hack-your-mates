@@ -156,11 +156,26 @@ h2 { font-size: 72px; line-height: 1.06; margin-top: 22px; }
 .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 40px; }
 
 /* ---- Title slide ------------------------------------------------------------ */
-.title-slide { display: flex; flex-direction: column; justify-content: center; padding-bottom: 260px; }
-.title-slide h1 { max-width: 1400px; }
-.title-slide .brandline { display: flex; align-items: center; gap: 22px; margin-bottom: 52px; }
-.title-slide .brandline svg { width: 84px; height: 84px; }
-.title-slide .brandline span { font-size: 46px; font-weight: 800; letter-spacing: -0.02em; }
+.slide:has(.title-slide) {
+  background: linear-gradient(180deg, #10212b 0%, #18303d 62%, #1d4459 100%);
+}
+.title-slide { height: 100%; display: flex; flex-direction: column; justify-content: center; padding-bottom: 240px; position: relative; z-index: 2; }
+.title-slide .title-meta {
+  display: flex; align-items: center; gap: 18px; margin-bottom: 44px;
+  font: 700 24px/1 var(--mono); letter-spacing: 0.1em; color: var(--briefing-sub); text-transform: uppercase;
+}
+.title-slide .meta-brand {
+  display: inline-flex; align-items: center; gap: 14px;
+  color: var(--white); font: 800 32px/1 var(--sans); letter-spacing: -0.02em; text-transform: none;
+}
+.title-slide .meta-brand svg { width: 46px; height: 46px; }
+.title-slide .meta-sep { opacity: 0.45; }
+.title-slide h1 { font-size: 124px; line-height: 1.02; max-width: 1320px; letter-spacing: -0.035em; color: var(--white); }
+.title-slide .poster-sub {
+  margin: 30px 0 0; max-width: 1100px;
+  font-size: 28px; font-weight: 500; line-height: 1.4; letter-spacing: 0;
+  color: var(--briefing-sub); opacity: 0.88;
+}
 .sea { position: absolute; left: 0; right: 0; bottom: 0; height: 230px; pointer-events: none; }
 .sea .wave { position: absolute; bottom: 0; width: 200%; height: 100%; }
 .sea .w1 { animation: drift 22s linear infinite; z-index: 1; }

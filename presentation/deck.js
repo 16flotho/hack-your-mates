@@ -54,18 +54,25 @@ const sea = `
     <svg class="wave w2" viewBox="0 0 2000 230" preserveAspectRatio="none"><path fill="#3AA6D8" d="M0 130 C 160 100 340 100 500 130 S 840 160 1000 130 S 1340 100 1500 130 S 1840 160 2000 130 V230 H0z"/></svg>
   </div>`;
 
+const hookLine = `<div class="hook-line" aria-hidden="true"><svg viewBox="0 0 90 820" fill="none"><path d="M45 0v740" stroke="#C4D4DA" stroke-width="3"/><path d="M45 740v40a18 18 0 1 1-36 0v-10" stroke="#F2B33D" stroke-width="7" stroke-linecap="round"/><path d="M9 770l-8 9" stroke="#F2B33D" stroke-width="7" stroke-linecap="round"/></svg></div>`;
+
 // ---- Slides -----------------------------------------------------------------
 // `phones` on demo slides lists roles (A/B); which device plays which role is set in the D drawer.
 const SLIDES = [
   {
     dark: true,
+    bare: true,
     html: () => `
-      <div class="title-slide" style="height:100%">
-        <div class="brandline">${I.logo}<span>HackYourMates</span></div>
-        <h1>Phish your friends.<br><span class="hl-teal">Before scammers do.</span></h1>
-        <p class="lede">Consent-based phishing training inside your own friend group.</p>
+      <div class="title-slide">
+        <div class="title-meta">
+          <span class="meta-brand">${I.logo}<span>HackYourMates</span></span>
+          <span class="meta-sep">–</span>
+          <span>HackaTUM</span>
+        </div>
+        <h1>Phish your friends<br>before scammers do.</h1>
+        <p class="poster-sub">Consent-based phishing training inside your own friend group.</p>
       </div>
-      <div class="hook-line" aria-hidden="true"><svg viewBox="0 0 90 820" fill="none"><path d="M45 0v740" stroke="#C4D4DA" stroke-width="3"/><path d="M45 740v40a18 18 0 1 1-36 0v-10" stroke="#F2B33D" stroke-width="7" stroke-linecap="round"/><path d="M9 770l-8 9" stroke="#F2B33D" stroke-width="7" stroke-linecap="round"/></svg></div>
+      ${hookLine}
       ${sea}`,
     notes: "Last month our university leaked the data of every student. Within a week, the first fake 'university' emails arrived. And the next one won't be an email. It will be a call, in your friend's voice.",
   },
