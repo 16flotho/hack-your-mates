@@ -50,6 +50,14 @@ CREATE TABLE IF NOT EXISTS exercises (
 
 CREATE INDEX IF NOT EXISTS exercises_due ON exercises(status, scheduled_for);
 
+CREATE TABLE IF NOT EXISTS exercise_messages (
+    exercise_id INTEGER PRIMARY KEY REFERENCES exercises(id) ON DELETE CASCADE,
+    subject TEXT NOT NULL,
+    body TEXT NOT NULL,
+    personalization_source TEXT NOT NULL CHECK (personalization_source IN ('ai', 'template')),
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS exercise_recipients (
     id INTEGER PRIMARY KEY,
     exercise_id INTEGER NOT NULL REFERENCES exercises(id) ON DELETE CASCADE,

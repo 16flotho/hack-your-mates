@@ -5,6 +5,10 @@ import hmac
 import secrets
 
 from .database import Database
+from .content_generation import (
+    ExerciseEmailContent,
+    PreparedExerciseContentGenerator,
+)
 from .email_delivery import EmailDeliveryNotConfigured, ExerciseEmail
 from .errors import AuthorizationError, ConsentRequired, InvalidInput, NotFound
 
@@ -102,6 +106,7 @@ class Exercise:
     scenario_title: str
     scheduled_for: str
     status: str
+    personalization_source: str
     recipients: tuple[ExerciseRecipient, ...]
 
 
@@ -179,12 +184,47 @@ UNIVERSITY_SCENARIO = {
 class HackYourMates:
     """Application interface for the demo's account, group, learning, and exercise flows."""
 
-    def __init__(self, database_path, email_delivery=None, clock=_now, public_base_url="http://localhost:8000"):
+    def __init__(
+        self,
+        database_path,
+        email_delivery=None,
+        clock=_now,
+        public_base_url="http://localhost:8000",
+        content_generator=None,
+    ):
         self.database = Database(database_path)
         self.database.initialize()
         self.email_delivery = email_delivery
         self.clock = clock
         self.public_base_url = public_base_url.rstrip("/")
+        self.fallback_content_generator = PreparedExerciseContentGenerator()
+        self.content_generator = content_generator or self.fallback_content_generator
+        self._backfill_legacy_exercise_messages()
+
+    def _group_email_content(self, group_name, group_description):
+        try:
+            content = self.content_generator.generate(group_name, group_description)
+            if not isinstance(content, ExerciseEmailContent) or content.source not in {"ai", "template"}:
+                raise ValueError("The content generator returned an invalid result.")
+            return content
+        except Exception:
+            return self.fallback_content_generator.generate(group_name, group_description)
+
+    def _backfill_legacy_exercise_messages(self):
+        with self.database.connection() as connection:
+            rows = connection.execute(
+                "SELECT e.id, e.created_at, g.name FROM exercises e "
+                "JOIN groups g ON g.id = e.group_id "
+                "LEFT JOIN exercise_messages m ON m.exercise_id = e.id "
+                "WHERE m.exercise_id IS NULL"
+            ).fetchall()
+            for row in rows:
+                content = self.fallback_content_generator.generate(row["name"])
+                connection.execute(
+                    "INSERT INTO exercise_messages(exercise_id, subject, body, personalization_source, created_at) "
+                    "VALUES (?, ?, ?, 'template', ?)",
+                    (row["id"], content.subject, content.body, row["created_at"]),
+                )
 
     def create_account(self, name, email, password):
         name = (name or "").strip()
@@ -401,32 +441,40 @@ class HackYourMates:
         initial_delivery_status = "pending" if scheduled_for is None else "scheduled"
 
         with self.database.connection() as connection:
-            launcher = connection.execute(
-                "SELECT a.id, a.display_name FROM memberships m JOIN accounts a ON a.id = m.account_id "
-                "WHERE m.group_id = ? AND a.id = ?",
+            group = connection.execute(
+                "SELECT g.name, g.description FROM groups g JOIN memberships m ON m.group_id = g.id "
+                "WHERE g.id = ? AND m.account_id = ?",
                 (group_id, launcher_id),
             ).fetchone()
-            if launcher is None:
+            if group is None:
                 raise NotFound("Group not found.")
             placeholders = ",".join("?" for _ in recipient_ids)
             selected = connection.execute(
-                f"SELECT a.id, a.display_name, a.email, m.consented_at FROM memberships m "
+                f"SELECT a.id, m.consented_at FROM memberships m "
                 f"JOIN accounts a ON a.id = m.account_id WHERE m.group_id = ? AND a.id IN ({placeholders})",
                 (group_id, *recipient_ids),
             ).fetchall()
-            selected_by_id = {row["id"]: row for row in selected}
-            if len(selected_by_id) != len(recipient_ids):
-                raise InvalidInput("Choose recipients who belong to this group; you cannot send an exercise to yourself.")
-            if launcher_id in selected_by_id:
-                raise InvalidInput("You cannot send an exercise to yourself.")
-            if any(row["consented_at"] is None for row in selected):
-                raise ConsentRequired("Only group members who agreed to receive exercises can be selected.")
+        selected_by_id = {row["id"]: row for row in selected}
+        if len(selected_by_id) != len(recipient_ids):
+            raise InvalidInput("Choose recipients who belong to this group; you cannot send an exercise to yourself.")
+        if launcher_id in selected_by_id:
+            raise InvalidInput("You cannot send an exercise to yourself.")
+        if any(row["consented_at"] is None for row in selected):
+            raise ConsentRequired("Only group members who agreed to receive exercises can be selected.")
+
+        content = self._group_email_content(group["name"], group["description"])
+        with self.database.connection() as connection:
             cursor = connection.execute(
                 "INSERT INTO exercises(group_id, launcher_id, scenario_slug, scheduled_for, status, created_at) "
                 "VALUES (?, ?, ?, ?, ?, ?)",
                 (group_id, launcher_id, UNIVERSITY_SCENARIO["slug"], scheduled_text, initial_status, now_text),
             )
             exercise_id = cursor.lastrowid
+            connection.execute(
+                "INSERT INTO exercise_messages(exercise_id, subject, body, personalization_source, created_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (exercise_id, content.subject, content.body, content.source, now_text),
+            )
             for recipient_id in recipient_ids:
                 connection.execute(
                     "INSERT INTO exercise_recipients(exercise_id, account_id, report_code, reveal_token, delivery_status) "
@@ -460,9 +508,11 @@ class HackYourMates:
     def _deliver_exercise(self, exercise_id):
         with self.database.connection() as connection:
             rows = connection.execute(
-                "SELECT e.id, launcher.display_name AS launcher_name, r.id AS recipient_id, r.report_code, "
-                "r.reveal_token, recipient.display_name AS recipient_name, recipient.email "
+                "SELECT e.id, launcher.display_name AS launcher_name, m.subject AS message_subject, "
+                "m.body AS message_body, r.id AS recipient_id, r.report_code, r.reveal_token, "
+                "recipient.display_name AS recipient_name, recipient.email "
                 "FROM exercises e JOIN accounts launcher ON launcher.id = e.launcher_id "
+                "JOIN exercise_messages m ON m.exercise_id = e.id "
                 "JOIN exercise_recipients r ON r.exercise_id = e.id "
                 "JOIN accounts recipient ON recipient.id = r.account_id "
                 "WHERE e.id = ? AND r.delivery_status = 'pending' ORDER BY r.id",
@@ -478,12 +528,13 @@ class HackYourMates:
                 reveal_url,
                 "".join((
                     f"Hello {row['recipient_name']},\n\n",
-                    "Northbridge University Financial Aid is offering a tuition credit, but the claim window closes today.\n\n",
-                    f"Review the offer: {reveal_url}\n\n",
+                    f"{row['message_body']}\n\n",
+                    f"Review the notice: {reveal_url}\n\n",
                     "You can verify the offer through contact details on the university's official website.\n\n",
                     "---\n",
                     f"Reference code: {row['report_code']}\n",
                 )),
+                subject=row["message_subject"],
             )
             try:
                 if self.email_delivery is None:
@@ -514,7 +565,9 @@ class HackYourMates:
     def _exercise_snapshot(self, exercise_id):
         with self.database.connection() as connection:
             exercise = connection.execute(
-                "SELECT id, group_id, scheduled_for, status FROM exercises WHERE id = ?",
+                "SELECT e.id, e.group_id, e.scheduled_for, e.status, "
+                "COALESCE(m.personalization_source, 'template') AS personalization_source "
+                "FROM exercises e LEFT JOIN exercise_messages m ON m.exercise_id = e.id WHERE e.id = ?",
                 (exercise_id,),
             ).fetchone()
             if exercise is None:
@@ -534,7 +587,7 @@ class HackYourMates:
         )
         return Exercise(
             exercise["id"], exercise["group_id"], UNIVERSITY_SCENARIO["title"],
-            exercise["scheduled_for"], exercise["status"], recipients,
+            exercise["scheduled_for"], exercise["status"], exercise["personalization_source"], recipients,
         )
 
     def report_exercise(self, account_id, reporting_code):

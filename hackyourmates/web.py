@@ -106,6 +106,16 @@ def _layout(title, body, session=None, notice=None, alert=None):
             f'<input type="hidden" name="csrf_token" value="{_escape(session.csrf_token)}">'
             '<button class="text-button" type="submit">Sign out</button></form></div>'
         )
+    mobile_navigation = ""
+    if session:
+        mobile_navigation = (
+            '<nav class="mobile-nav" aria-label="Quick navigation">'
+            '<a href="/" aria-label="Dashboard"><span aria-hidden="true">⌂</span><small>Home</small></a>'
+            '<a href="/lesson" aria-label="Learning path"><span aria-hidden="true">✦</span><small>Learn</small></a>'
+            '<a href="/#practice" aria-label="Group practice"><span aria-hidden="true">◎</span><small>Practice</small></a>'
+            '<a href="/#report-code" aria-label="Report an exercise"><span aria-hidden="true">⚑</span><small>Report</small></a>'
+            '</nav>'
+        )
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
@@ -114,7 +124,7 @@ def _layout(title, body, session=None, notice=None, alert=None):
         '<header class="topbar"><a class="brand" href="/">'
         '<span class="brand-mark" aria-hidden="true">HM</span>'
         '<span><strong>HackYourMates</strong><small>Practice together. Spot the signs.</small></span></a>'
-        f'{account}</header><main>{messages}{body}</main>'
+        f'{account}</header><main>{messages}{body}</main>{mobile_navigation}'
         '<footer>Fictional, consent-based practice. No real credentials are ever requested.</footer>'
         '</body></html>'
     )
@@ -163,6 +173,7 @@ def _dashboard(application, session, query, notice=None, alert=None):
         '<p>Start a lesson on your own, or build a private group and practice together.</p></div>'
         '<a class="button button-secondary" href="/lesson">Open the learning path</a></section>'
     ]
+    sections.append(_learning_path(application, session, has_group=bool(groups)))
     sections.append(
         '<section class="report-strip"><div><p class="eyebrow">Think you spotted an exercise?</p>'
         '<strong>Report it before opening the link to earn a spotting point.</strong></div>'
@@ -180,8 +191,9 @@ def _dashboard(application, session, query, notice=None, alert=None):
         sections.append(f'<nav class="group-tabs" aria-label="Your groups">{selected_links}</nav>')
     if selected_group is not None:
         sections.append(_group_dashboard(application, session, selected_group.id))
+    setup_section_id = "setup" if groups else "practice"
     sections.append(
-        '<section class="setup-grid"><article class="card"><p class="eyebrow">Bring your people together</p>'
+        f'<section id="{setup_section_id}" class="setup-grid"><article class="card"><p class="eyebrow">Bring your people together</p>'
         '<h2>Create a private group</h2><form method="post" action="/groups/create" class="stack">'
         f'{_csrf(session)}<label>Group name<input name="name" maxlength="80" required></label>'
         '<label>Short description<textarea name="description" rows="3" maxlength="500"></textarea></label>'
@@ -196,6 +208,37 @@ def _dashboard(application, session, query, notice=None, alert=None):
         '<button type="submit" class="button button-outline">Join group</button></form></article></section>'
     )
     return _layout("Your dashboard", "".join(sections), session, notice=notice, alert=alert)
+
+
+def _learning_path(application, session, has_group):
+    lesson = application.learning_path(session.account_id)[0]
+    lesson_state = "Completed" if lesson.completed else "Start here"
+    lesson_class = "complete" if lesson.completed else "current"
+    email_href = "/#practice"
+    email_hint = "Open your group to practice" if has_group else "Create or join a group to begin"
+    return (
+        '<section class="path-panel card" aria-labelledby="path-title">'
+        '<div class="path-heading"><div><p class="eyebrow">Your practice path</p>'
+        '<h2 id="path-title">Small steps, sharper instincts</h2></div>'
+        '<span class="path-note">Learn · Practice · Compare</span></div>'
+        '<div class="path-nodes">'
+        f'<a class="path-node {lesson_class}" href="/lesson"><span class="node-icon" aria-hidden="true">✦</span>'
+        '<span class="node-copy"><strong>Urgency & trusted links</strong>'
+        f'<small>{_escape(lesson_state)} · 1 short lesson</small></span><span class="node-state">{_escape(lesson_state)}</span></a>'
+        f'<a class="path-node current" href="{email_href}"><span class="node-icon" aria-hidden="true">✉</span>'
+        f'<span class="node-copy"><strong>Group email mission</strong><small>{_escape(email_hint)}</small></span>'
+        '<span class="node-state">Ready</span></a>'
+        '<div class="path-node locked" aria-disabled="true"><span class="node-icon" aria-hidden="true">▣</span>'
+        '<span class="node-copy"><strong>Text message</strong><small>More practice is on the way</small></span>'
+        '<span class="node-state">Coming soon</span></div>'
+        '<div class="path-node locked" aria-disabled="true"><span class="node-icon" aria-hidden="true">◖</span>'
+        '<span class="node-copy"><strong>Phone call</strong><small>More practice is on the way</small></span>'
+        '<span class="node-state">Coming soon</span></div>'
+        '<div class="path-node locked" aria-disabled="true"><span class="node-icon" aria-hidden="true">▦</span>'
+        '<span class="node-copy"><strong>QR code</strong><small>More practice is on the way</small></span>'
+        '<span class="node-state">Coming soon</span></div>'
+        '</div></section>'
+    )
 
 
 def _group_dashboard(application, session, group_id):
@@ -217,6 +260,21 @@ def _group_dashboard(application, session, group_id):
             '<button class="button button-small" type="submit">I agree to receive exercises</button></form></div>'
         )
 
+    results = application.group_results(session.account_id, group_id)
+    current_score = next(entry for entry in results.leaderboard if entry.account_id == session.account_id)
+    earned_badges = []
+    if current_score.spotting_points:
+        earned_badges.append('<span class="badge-chip">✓ Careful eye</span>')
+    if current_score.launcher_points:
+        earned_badges.append('<span class="badge-chip">↗ Practice host</span>')
+    badge_summary = "".join(earned_badges) or '<span class="muted">Your first badge is waiting.</span>'
+    progress_card = (
+        '<section class="personal-progress" aria-label="Your group progress"><div class="xp-mark" aria-hidden="true">✦</div>'
+        '<div class="xp-copy"><p class="eyebrow">Your group progress</p><strong>' + str(current_score.total_points) + ' XP</strong>'
+        '<small>Earned by reporting before reveal and when a recipient opens your exercise before reporting.</small></div>'
+        '<div class="badge-list">' + badge_summary + '</div></section>'
+    )
+
     recipients = [participant for participant in details.members if participant.id != session.account_id and participant.consented_to_receive]
     if recipients:
         recipient_options = "".join(
@@ -228,10 +286,16 @@ def _group_dashboard(application, session, group_id):
     else:
         recipient_options = ""
         no_recipients = '<p class="muted">Invite a member who agrees to receive exercises before launching one.</p>'
+    ai_is_configured = getattr(application.content_generator, "configured", False)
+    ai_note = (
+        '<div class="ai-note"><strong>'
+        + ('AI group personalization is enabled.' if ai_is_configured else 'Prepared group-specific copy is active.')
+        + '</strong><span>Only the group name and description may be sent for copy generation. Member names, email addresses, personal links, and report codes stay in the app. If AI is unavailable, prepared copy is used.</span></div>'
+    )
     launch_form = (
         '<article class="card"><p class="eyebrow">Launch an exercise</p><h2>Choose recipients</h2>'
         '<p class="muted">One fictional university tuition-credit scenario is ready. Lessons are always optional.</p>'
-        f'{no_recipients}<form method="post" action="/exercises/launch" class="stack">{_csrf(session)}'
+        f'{ai_note}{no_recipients}<form method="post" action="/exercises/launch" class="stack">{_csrf(session)}'
         f'<input type="hidden" name="group_id" value="{group_id}">'
         '<label>Scenario<select name="scenario_slug"><option value="university-tuition-credit">University tuition credit offer</option></select></label>'
         f'<div class="recipient-list">{recipient_options}</div>'
@@ -250,7 +314,6 @@ def _group_dashboard(application, session, group_id):
         'try{zone.value=Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC";}catch{}radios.forEach(r=>r.addEventListener("change",update));update();})();</script>'
     )
 
-    results = application.group_results(session.account_id, group_id)
     score_rows = "".join(
         '<tr><td class="rank">' + str(entry.rank) + '</td><th scope="row">' + _escape(entry.name) + '</th>'
         f'<td>{entry.spotting_points}</td><td>{entry.launcher_points}</td><td><strong>{entry.total_points}</strong></td></tr>'
@@ -273,7 +336,8 @@ def _group_dashboard(application, session, group_id):
         )
         launched_cards += (
             '<article class="activity-card"><div><strong>' + _escape(exercise.scenario_title) + '</strong>'
-            f'<small>{_escape(exercise.status.title())} · {_escape(_time_text(exercise.scheduled_for))}</small></div>'
+            f'<small>{_escape(exercise.status.title())} · {_escape(_time_text(exercise.scheduled_for))} · '
+            f'{"AI-personalized" if exercise.personalization_source == "ai" else "Prepared copy"}</small></div>'
             f'<a href="/results/{exercise.id}">View results</a><ul>{rows}</ul></article>'
         )
     if launched_cards:
@@ -308,12 +372,12 @@ def _group_dashboard(application, session, group_id):
         f'<ul class="member-list">{member_items}</ul>{consent}</article>'
     )
     group_header = (
-        '<section class="group-heading"><div><p class="eyebrow">Private group</p>'
+        '<section id="practice" class="group-heading"><div><p class="eyebrow">Private group</p>'
         f'<h2>{_escape(details.name)}</h2><p>{_escape(details.description) if details.description else "A private practice group."}</p>'
         '</div><div class="invite-box"><small>Invite code</small><strong>' + _escape(details.invite_code) +
         '</strong><span>Share with people you know</span></div></section>'
     )
-    return group_header + '<section class="group-grid">' + launch_form + members + leaderboard + activity + '</section>' + scripts
+    return group_header + progress_card + '<section class="group-grid">' + launch_form + members + leaderboard + activity + '</section>' + scripts
 
 
 def _lesson_page(application, session, feedback=None, correct=None, notice=None):

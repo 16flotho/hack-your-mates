@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from hackyourmates.application import HackYourMates
+from hackyourmates.content_generation import ExerciseEmailContent
 from hackyourmates.errors import AuthorizationError, ConsentRequired, InvalidInput
 
 
@@ -27,6 +28,23 @@ class RecordingEmailDelivery:
         self.attempted.append(message)
         if message.recipient_email in self.fail_for:
             raise RuntimeError("mailbox rejected the message")
+
+
+class RecordingContentGenerator:
+    def __init__(self, content=None, error=None):
+        self.content = content or ExerciseEmailContent(
+            "A tuition notice for the chess group",
+            "Northbridge University has prepared a tuition-credit notice related to the group's shared interest in chess. Review the notice below and verify unexpected offers through a contact method you already trust.",
+            "ai",
+        )
+        self.error = error
+        self.calls = []
+
+    def generate(self, group_name, group_description):
+        self.calls.append((group_name, group_description))
+        if self.error:
+            raise self.error
+        return self.content
 
 
 class WorkflowTests(unittest.TestCase):
@@ -99,6 +117,50 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("tuition", first_message.text.lower())
         self.assertNotIn("practice exercise", first_message.text.lower())
         self.assertNotIn("password", first_message.text.lower())
+
+    def test_ai_copy_uses_group_context_once_and_app_adds_recipient_controls(self):
+        generator = RecordingContentGenerator()
+        app = HackYourMates(
+            self.database_path,
+            email_delivery=self.email_delivery,
+            clock=self.clock,
+            public_base_url="https://training.example.test",
+            content_generator=generator,
+        )
+        launcher = app.create_account("Taylor", "taylor@example.test", "launcher password long")
+        recipient = app.create_account("Uma", "uma@example.test", "recipient password long")
+        group = app.create_group(launcher.id, "Weekend chess", "A local chess club that meets on Saturdays")
+        app.join_group(recipient.id, group.invite_code, consent_to_receive=True)
+
+        exercise = app.launch_exercise(launcher.id, group.id, [recipient.id])
+        email = self.email_delivery.attempted[0]
+
+        self.assertEqual([("Weekend chess", "A local chess club that meets on Saturdays")], generator.calls)
+        self.assertEqual("ai", exercise.personalization_source)
+        self.assertEqual("A tuition notice for the chess group", email.subject)
+        self.assertIn("shared interest in chess", email.text)
+        self.assertIn(email.reveal_url, email.text)
+        self.assertIn(email.report_code, email.text)
+        self.assertIn("Uma", email.text)
+        self.assertNotIn("taylor@example.test", email.text)
+
+    def test_ai_failure_uses_a_group_personalized_prepared_message(self):
+        generator = RecordingContentGenerator(error=TimeoutError("generation timed out"))
+        app = HackYourMates(
+            self.database_path,
+            email_delivery=self.email_delivery,
+            clock=self.clock,
+            content_generator=generator,
+        )
+        launcher = app.create_account("Vega", "vega@example.test", "launcher password long")
+        recipient = app.create_account("Wren", "wren@example.test", "recipient password long")
+        group = app.create_group(launcher.id, "Garden club")
+        app.join_group(recipient.id, group.invite_code, consent_to_receive=True)
+
+        exercise = app.launch_exercise(launcher.id, group.id, [recipient.id])
+
+        self.assertEqual("template", exercise.personalization_source)
+        self.assertIn("Garden club", self.email_delivery.attempted[0].subject)
 
     def test_launcher_cannot_select_themselves_or_a_non_member(self):
         launcher = self.app.create_account("Riley", "riley@example.test", "launcher password long")

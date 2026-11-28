@@ -38,6 +38,16 @@ python3 -m hackyourmates.check_email --to you@example.com
 
 This sends one clearly labeled delivery-check email. The generated exercise email uses fictional Northbridge University branding, a recipient-specific link and reporting code, and does not ask for credentials.
 
+## Configure AI-generated copy
+
+AI-generated copy is optional. Set `OPENAI_API_KEY` to generate one structured group-personalized subject and body when an exercise is created. The request uses the group's name and description; recipient names, email addresses, reveal links, and reporting codes remain app-controlled. If generation is unavailable or the result fails validation, the app uses its prepared group-specific copy. Set `OPENAI_MODEL` to override the default `gpt-5.4-mini` model.
+
+## Product and operations docs
+
+- [Runbook](docs/RUNBOOK.md) covers setup, AI and SMTP configuration, the first user flow, privacy, backup, and troubleshooting.
+- [UI direction](docs/UI-DIRECTION.md) describes the progression-path design and mobile layout.
+- Text-message, phone-call, and QR-code missions are visible as inactive placeholders; the university email exercise is the only delivery scenario in this MVP.
+
 ## Exercises and scheduling
 
 Launchers can send immediately or choose a future date and time. Scheduled exercises are stored in SQLite and the running app checks for due deliveries once a second. Keep the app process running for scheduled delivery. Each selected recipient has an independent delivery status and exercise outcome. Unanswered exercises stay pending; the app does not send reminders or expire them.

@@ -2,6 +2,7 @@ import logging
 import os
 
 from .application import HackYourMates
+from .content_generation import exercise_content_generator_from_environment
 from .email_delivery import SMTPEmailDelivery
 from .web import serve
 
@@ -16,6 +17,7 @@ def main():
         database_path,
         email_delivery=SMTPEmailDelivery.from_environment(),
         public_base_url=public_base_url,
+        content_generator=exercise_content_generator_from_environment(),
     )
     serve(application, host, port)
 
