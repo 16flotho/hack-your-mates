@@ -84,22 +84,22 @@ const SLIDES = [
         </div>
         <div class="breach-ledger">
           <div class="breach-col">
-            <div class="breach-head"><span class="breach-uni">TU München</span><span class="breach-date">NOV 2026</span></div>
+            <div class="breach-head"><span class="breach-uni">TU München</span></div>
             <div class="breach-stat">~60k</div>
             <div class="breach-unit">student &amp; staff records</div>
-            <p class="breach-desc">myTUM logins &amp; addresses</p>
+            <!-- <p class="breach-desc">myTUM logins &amp; addresses</p> -->
           </div>
           <div class="breach-col">
-            <div class="breach-head"><span class="breach-uni">LMU München</span><span class="breach-date">SEP 2026</span></div>
+            <div class="breach-head"><span class="breach-uni">LMU München</span></div>
             <div class="breach-stat">~600k</div>
             <div class="breach-unit">student &amp; alumni records</div>
-            <p class="breach-desc">Names, addresses, IBANs</p>
+            <!-- <p class="breach-desc">Names, addresses, IBANs</p> -->
           </div>
           <div class="breach-col">
-            <div class="breach-head"><span class="breach-uni">CampusNet</span><span class="breach-date">MAR 2026</span></div>
+            <div class="breach-head"><span class="breach-uni">CampusNet</span></div>
             <div class="breach-stat">~1.1M</div>
             <div class="breach-unit">records across 22 unis</div>
-            <p class="breach-desc">Address records exposed</p>
+            <!-- <p class="breach-desc">Address records exposed</p> -->
           </div>
         </div>
         <div class="problem-takeaway">
@@ -120,19 +120,19 @@ const SLIDES = [
             <div class="breach-head"><span class="breach-uni">Phone scams<a class="fn-ref" href="https://www.bka.de/DE/AktuelleInformationen/StatistikenLagebilder/PolizeilicheKriminalstatistik/pks_node.html" target="_blank" rel="noopener">1</a></span></div>
             <div class="breach-stat">€98M+</div>
             <div class="breach-unit">lost per year in Germany</div>
-            <p class="breach-desc">Enkeltrick &amp; fake police calls</p>
+            <!-- <p class="breach-desc">Enkeltrick &amp; fake police calls</p> -->
           </div>
           <div class="breach-col">
             <div class="breach-head"><span class="breach-uni">AI fakes<a class="fn-ref" href="https://www.bitkom.org/Presse/Presseinformation" target="_blank" rel="noopener">2</a></span></div>
             <div class="breach-stat">9%</div>
             <div class="breach-unit">of Germans fooled / year</div>
-            <p class="breach-desc">Voice, video &amp; photo (up 3×)</p>
+            <!-- <p class="breach-desc">Voice, video &amp; photo (up 3×)</p> -->
           </div>
           <div class="breach-col">
             <div class="breach-head"><span class="breach-uni">Reported cases<a class="fn-ref" href="https://www.bka.de/DE/AktuelleInformationen/StatistikenLagebilder/PolizeilicheKriminalstatistik/pks_node.html" target="_blank" rel="noopener">1</a></span></div>
             <div class="breach-stat">9,400+</div>
             <div class="breach-unit">police cases per year</div>
-            <p class="breach-desc">Shock calls &amp; fake officers</p>
+            <!-- <p class="breach-desc">Shock calls &amp; fake officers</p> -->
           </div>
         </div>
         <div class="problem-takeaway">
@@ -149,29 +149,30 @@ const SLIDES = [
   },
   {
     html: () => `
-      <div class="kicker"><span class="dot"></span>The idea</div>
-      <h2>Train against the real thing — <span class="hl-teal">with your mates.</span></h2>
-      <div class="grid-3">
-        <div class="card teal-shadow">
-          <div class="mod"><span>MOD 01</span><span class="pill teal">Learn</span></div>
-          <div style="margin-top:26px" class="icon-tile teal">${I.book}</div>
-          <h3>Learn in two minutes</h3>
-          <p>A voice interview builds a personal plan. Short modules turn “Secured”.</p>
+      <div class="orbit-stage pal-paper">
+        <svg class="orbit-svg" viewBox="0 0 1920 1080" fill="none" aria-hidden="true">
+          <circle cx="260" cy="780" r="430" stroke="#23806F" stroke-opacity="0.42" stroke-width="2"/>
+          <circle cx="260" cy="780" r="630" stroke="#23806F" stroke-opacity="0.30" stroke-width="1.75" stroke-dasharray="14 10"/>
+          <circle cx="260" cy="780" r="850" stroke="#23806F" stroke-opacity="0.32" stroke-width="2.5" stroke-dasharray="1 13" stroke-linecap="round"/>
+        </svg>
+        <div class="c1-head">
+          <h2>Use the scammers' exact playbook.</h2>
+          <p class="orbit-sub">Inside your own circle.</p>
         </div>
-        <div class="card coral-shadow">
-          <div class="mod"><span>MSN 02</span><span class="pill coral">Attack</span></div>
-          <div style="margin-top:26px" class="icon-tile coral">${I.target}</div>
-          <h3>Hack your mates</h3>
-          <p>Launch a tailored phishing email plus a call in <em>your</em> cloned voice.</p>
+        <div class="ring-item" style="left:568px;top:480px">
+          <span class="node-dot">1</span>
+          <span class="ring-label">Private groups with custom context</span>
         </div>
-        <div class="card sun-shadow">
-          <div class="mod"><span>DEBRIEF</span><span class="pill sun">Reflect</span></div>
-          <div style="margin-top:26px" class="icon-tile sun">${I.shield}</div>
-          <h3>Learn from the bait</h3>
-          <p>Whoever bites finds the red flags in the exact email that fooled them.</p>
+        <div class="ring-item" style="left:880px;top:670px">
+          <span class="node-dot">2</span>
+          <span class="ring-label">Everybody consents on sign-up</span>
+        </div>
+        <div class="ring-item" style="left:1106px;top:860px">
+          <span class="node-dot">3</span>
+          <span class="ring-label">Interactive debriefs when you bite</span>
         </div>
       </div>`,
-    notes: "Three steps: learn, attack your friends, debrief. Everything is opt-in and stays inside the group.",
+    notes: "Our solution: use the scammers' exact playbook inside your own circle. 1: Create private groups with custom context for your uni crew or family. 2: Everybody installs the app and consents on sign-up. 3: When someone bites, they get an interactive debrief on the exact red flags.",
   },
   {
     // Live demo: both phones as big as possible, nothing else on the slide.

@@ -346,6 +346,77 @@ h2 { font-size: 72px; line-height: 1.06; margin-top: 22px; }
   border-bottom-color: var(--navy);
 }
 
+/* ---- Idea slide: concentric 3-ring layout on editorial paper ---------------- */
+.slide:has(.orbit-stage) {
+  background: #f5f6f4;
+  padding: 0;
+}
+.orbit-stage {
+  position: relative;
+  width: 1920px;
+  height: 1080px;
+  overflow: hidden;
+}
+.orbit-svg {
+  position: absolute;
+  inset: 0;
+  width: 1920px;
+  height: 1080px;
+  pointer-events: none;
+  z-index: 1;
+}
+.node-dot {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  border: 2px solid var(--teal);
+  background: #f5f6f4;
+  box-shadow: 0 0 0 8px #f5f6f4;
+  display: grid;
+  place-items: center;
+  font: 700 24px/1 var(--mono);
+  color: var(--teal-dark);
+  flex: none;
+}
+.c1-head {
+  position: absolute;
+  left: 112px;
+  top: 108px;
+  z-index: 2;
+}
+.c1-head h2 {
+  margin: 0;
+  font-size: 74px;
+  line-height: 1.04;
+  letter-spacing: -0.032em;
+  color: #10212b;
+  white-space: nowrap;
+}
+.orbit-sub {
+  margin: 20px 0 0;
+  font-size: 52px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  color: var(--teal-dark);
+}
+.ring-item {
+  position: absolute;
+  transform: translate(-32px, -32px);
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  z-index: 3;
+}
+.ring-label {
+  font-size: 36px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  color: #10212b;
+  white-space: nowrap;
+}
+
 /* ---- Demo slides ------------------------------------------------------------ */
 
 
