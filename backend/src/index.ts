@@ -1,0 +1,2713 @@
+import { Hono } from "hono";
+import { cors } from "hono/cors";
+import {
+  firstNameOf,
+  generateCode,
+  generateId,
+  generateReportCode,
+  generateToken,
+  isValidEmail,
+  normalizeEmail,
+  nowMs,
+  safeJsonParse,
+  sha256Hex,
+  unusablePasswordHash,
+  verifyPassword,
+} from "./crypto";
+import { DEMO_INVITE_CODE, ensureDemoSeeded, resetDemoState } from "./demo";
+import {
+  DEFAULT_STOCK_VOICE_ID,
+  createInstantVoiceClone,
+  deleteVoice,
+  synthesizeSpeech,
+  transcribeAudio,
+  type AudioSampleInput,
+} from "./elevenlabs";
+import { buildExerciseEmail, getDebriefContent, sendExerciseEmail } from "./email";
+import { buildLearnPayload, findLessonBySlug } from "./lessons";
+import { extractInterviewContext, generateCallScript } from "./llm";
+import { getMedia, putMedia } from "./media";
+import type {
+  AccountRow,
+  AuthContext,
+  CallRow,
+  EmailBodyStructure,
+  Env,
+  ExerciseMessageRow,
+  ExerciseOutcome,
+  ExerciseRow,
+  GroupRow,
+  InterviewAnswerItem,
+  InterviewContext,
+  InterviewRow,
+  RedFlagItem,
+  VoiceCloneRow,
+  VoiceConsentRow,
+} from "./types";
+
+type Variables = {
+  auth: AuthContext | null;
+};
+
+const app = new Hono<{ Bindings: Env; Variables: Variables }>();
+
+const CALL_EXPIRY_MS = 60_000;
+const SIMULATED_MAYA_DELAY_MS = 6_000;
+const SIMULATED_LEO_DELAY_MS = 10_000;
+const DEFAULT_VOICE_CONSENT_VERSION = "v1-demo-2026-11";
+
+app.use(
+  "*",
+  cors({
+    origin: "*",
+    allowMethods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allowHeaders: ["Content-Type", "Authorization", "X-Demo-Reset-Secret"],
+  }),
+);
+
+function escapeHtml(input: string): string {
+  return input
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+async function ensureSeededIfEmpty(db: D1Database): Promise<void> {
+  const existing = await db
+    .prepare("SELECT id FROM groups WHERE invite_code = ?")
+    .bind(DEMO_INVITE_CODE)
+    .first<{ id: string }>();
+  if (!existing) {
+    await ensureDemoSeeded(db);
+  }
+}
+
+async function resolveAuth(c: {
+  req: { header: (name: string) => string | undefined };
+  env: Env;
+}): Promise<AuthContext | null> {
+  const header = c.req.header("Authorization");
+  if (!header || !header.startsWith("Bearer ")) {
+    return null;
+  }
+  const token = header.slice("Bearer ".length).trim();
+  if (!token) {
+    return null;
+  }
+  const row = await c.env.DB.prepare(
+    `SELECT a.id, a.name, a.email, a.phone, a.password_hash, a.is_simulated, a.created_at
+     FROM sessions s
+     JOIN accounts a ON a.id = s.account_id
+     WHERE s.token = ?`,
+  )
+    .bind(token)
+    .first<AccountRow>();
+
+  if (!row) {
+    return null;
+  }
+  return { account: row, token };
+}
+
+async function requireAuth(c: {
+  req: { header: (name: string) => string | undefined };
+  env: Env;
+}): Promise<AuthContext | null> {
+  return resolveAuth(c);
+}
+
+async function createSession(db: D1Database, accountId: string): Promise<string> {
+  const token = generateToken(24);
+  await db
+    .prepare("INSERT INTO sessions (token, account_id, created_at) VALUES (?, ?, ?)")
+    .bind(token, accountId, nowMs())
+    .run();
+  return token;
+}
+
+async function getLatestVoiceClone(
+  db: D1Database,
+  accountId: string,
+): Promise<VoiceCloneRow | null> {
+  return db
+    .prepare(
+      `SELECT id, account_id, provider, voice_id, status, created_at, deleted_at
+       FROM voice_clones
+       WHERE account_id = ? AND deleted_at IS NULL
+       ORDER BY created_at DESC
+       LIMIT 1`,
+    )
+    .bind(accountId)
+    .first<VoiceCloneRow>();
+}
+
+async function hasActiveVoiceConsent(
+  db: D1Database,
+  accountId: string,
+  groupId: string,
+): Promise<VoiceConsentRow | null> {
+  return db
+    .prepare(
+      `SELECT id, account_id, group_id, consented_at, text_version, revoked_at
+       FROM voice_consents
+       WHERE account_id = ? AND group_id = ? AND revoked_at IS NULL
+       ORDER BY consented_at DESC
+       LIMIT 1`,
+    )
+    .bind(accountId, groupId)
+    .first<VoiceConsentRow>();
+}
+
+async function materializeSimulatedOutcomes(
+  db: D1Database,
+  groupId?: string,
+  exerciseId?: string,
+): Promise<void> {
+  const now = nowMs();
+  if (exerciseId) {
+    await db
+      .prepare(
+        `UPDATE exercise_messages
+         SET outcome = 'clicked', revealed_at = simulated_outcome_at
+         WHERE exercise_id = ? AND outcome = 'pending' AND simulated_outcome = 'clicked'
+           AND simulated_outcome_at IS NOT NULL AND simulated_outcome_at <= ?`,
+      )
+      .bind(exerciseId, now)
+      .run();
+    await db
+      .prepare(
+        `UPDATE exercise_messages
+         SET outcome = 'reported', reported_at = simulated_outcome_at
+         WHERE exercise_id = ? AND outcome = 'pending' AND simulated_outcome = 'reported'
+           AND simulated_outcome_at IS NOT NULL AND simulated_outcome_at <= ?`,
+      )
+      .bind(exerciseId, now)
+      .run();
+    return;
+  }
+
+  if (groupId) {
+    await db
+      .prepare(
+        `UPDATE exercise_messages
+         SET outcome = 'clicked', revealed_at = simulated_outcome_at
+         WHERE exercise_id IN (SELECT id FROM exercises WHERE group_id = ?)
+           AND outcome = 'pending' AND simulated_outcome = 'clicked'
+           AND simulated_outcome_at IS NOT NULL AND simulated_outcome_at <= ?`,
+      )
+      .bind(groupId, now)
+      .run();
+    await db
+      .prepare(
+        `UPDATE exercise_messages
+         SET outcome = 'reported', reported_at = simulated_outcome_at
+         WHERE exercise_id IN (SELECT id FROM exercises WHERE group_id = ?)
+           AND outcome = 'pending' AND simulated_outcome = 'reported'
+           AND simulated_outcome_at IS NOT NULL AND simulated_outcome_at <= ?`,
+      )
+      .bind(groupId, now)
+      .run();
+  }
+}
+
+async function computeAccountStats(db: D1Database, accountId: string) {
+  const spottingRow = await db
+    .prepare(
+      `SELECT COUNT(*) AS cnt
+       FROM exercise_messages em
+       JOIN exercises e ON e.id = em.exercise_id
+       WHERE em.recipient_id = ? AND em.outcome = 'reported' AND e.is_test_run = 0`,
+    )
+    .bind(accountId)
+    .first<{ cnt: number }>();
+
+  const launcherRow = await db
+    .prepare(
+      `SELECT COUNT(*) AS cnt
+       FROM exercise_messages em
+       JOIN exercises e ON e.id = em.exercise_id
+       WHERE e.launcher_id = ? AND em.outcome = 'clicked' AND e.is_test_run = 0`,
+    )
+    .bind(accountId)
+    .first<{ cnt: number }>();
+
+  const launchedRow = await db
+    .prepare(
+      `SELECT COUNT(*) AS cnt FROM exercises WHERE launcher_id = ? AND is_test_run = 0`,
+    )
+    .bind(accountId)
+    .first<{ cnt: number }>();
+
+  const revealedRow = await db
+    .prepare(
+      `SELECT COUNT(*) AS cnt FROM exercise_messages WHERE recipient_id = ? AND revealed_at IS NOT NULL`,
+    )
+    .bind(accountId)
+    .first<{ cnt: number }>();
+
+  return {
+    spottingPoints: spottingRow?.cnt ?? 0,
+    launcherPoints: launcherRow?.cnt ?? 0,
+    hasLaunchedExercise: (launchedRow?.cnt ?? 0) > 0,
+    hasBeenRevealed: (revealedRow?.cnt ?? 0) > 0,
+  };
+}
+
+function parseMimeExtension(mimeType: string, filename: string): string {
+  const lowerMime = mimeType.toLowerCase();
+  if (lowerMime.includes("mp4") || lowerMime.includes("m4a") || lowerMime.includes("aac")) {
+    return "m4a";
+  }
+  if (lowerMime.includes("ogg")) return "ogg";
+  if (lowerMime.includes("wav")) return "wav";
+  if (lowerMime.includes("mpeg") || lowerMime.includes("mp3")) return "mp3";
+  const match = /\.([a-z0-9]{2,5})$/i.exec(filename);
+  return match?.[1]?.toLowerCase() || "webm";
+}
+
+function buildInterviewQuestions(ownerName: string) {
+  const q1 = `Hey! Why do you want to join ${ownerName}'s group?`;
+  const q2 = "Who contacts you that you'd trust without thinking twice?";
+  return [
+    {
+      index: 0,
+      id: "why-join",
+      text: q1,
+      optional: false,
+      ttsUrl: `/api/tts?text=${encodeURIComponent(q1)}`,
+      audioUrl: `/api/tts?text=${encodeURIComponent(q1)}`,
+    },
+    {
+      index: 1,
+      id: "trusted-senders",
+      text: q2,
+      optional: false,
+      ttsUrl: `/api/tts?text=${encodeURIComponent(q2)}`,
+      audioUrl: `/api/tts?text=${encodeURIComponent(q2)}`,
+    },
+  ];
+}
+
+// ============================================================================
+// Public HTML & App Links
+// ============================================================================
+
+app.get("/join/:code", async (c) => {
+  await ensureSeededIfEmpty(c.env.DB);
+  const code = c.req.param("code").trim().toUpperCase();
+  const invite = await c.env.DB.prepare(
+    `SELECT g.id, g.name, g.description, g.invite_code, a.name AS owner_name
+     FROM groups g
+     JOIN accounts a ON a.id = g.owner_id
+     WHERE UPPER(g.invite_code) = ?`,
+  )
+    .bind(code)
+    .first<{
+      id: string;
+      name: string;
+      description: string;
+      invite_code: string;
+      owner_name: string;
+    }>();
+
+  if (!invite) {
+    return c.html(
+      `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Invite expired · HackYourMates</title>
+</head>
+<body style="font-family:system-ui,sans-serif;background:#f5f7f6;color:#17242b;padding:32px;text-align:center;">
+  <h1>This invite has expired</h1>
+  <p>Ask your friend for a fresh HackYourMates group invite link.</p>
+</body>
+</html>`,
+      404,
+    );
+  }
+
+  const baseUrl = c.env.APP_BASE_URL.replace(/\/+$/, "");
+  const title = `Join ${invite.owner_name}'s group: ${invite.name}`;
+  const description = "Practice spotting scams with your friends";
+  const deepLink = `hackyourmates://join/${encodeURIComponent(invite.invite_code)}`;
+  const pageUrl = `${baseUrl}/join/${encodeURIComponent(invite.invite_code)}`;
+
+  return c.html(`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>${escapeHtml(title)} · HackYourMates</title>
+  <meta property="og:title" content="${escapeHtml(title)}" />
+  <meta property="og:description" content="${escapeHtml(description)}" />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="${escapeHtml(pageUrl)}" />
+</head>
+<body style="font-family:system-ui,sans-serif;background:#f5f7f6;color:#17242b;padding:32px;max-width:480px;margin:0 auto;">
+  <p style="text-transform:uppercase;letter-spacing:0.08em;font-size:12px;color:#0e5f76;font-weight:700;">HackYourMates Invite</p>
+  <h1>${escapeHtml(title)}</h1>
+  <p>${escapeHtml(description)}.</p>
+  <p style="margin-top:24px;">
+    <a href="${escapeHtml(deepLink)}" style="display:inline-block;background:#0e5f76;color:#fff;padding:14px 22px;border-radius:12px;text-decoration:none;font-weight:700;">Open in HackYourMates</a>
+  </p>
+  <p style="font-size:13px;color:#5c6c73;margin-top:16px;">Invite code: <strong>${escapeHtml(invite.invite_code)}</strong></p>
+</body>
+</html>`);
+});
+
+app.get("/exercise/:token", async (c) => {
+  const token = c.req.param("token").trim();
+  const row = await c.env.DB.prepare(
+    `SELECT em.token, a.name AS launcher_name
+     FROM exercise_messages em
+     JOIN exercises e ON e.id = em.exercise_id
+     JOIN accounts a ON a.id = e.launcher_id
+     WHERE em.token = ?`,
+  )
+    .bind(token)
+    .first<{ token: string; launcher_name: string }>();
+
+  if (!row) {
+    return c.html(
+      `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Link not found · HackYourMates</title>
+</head>
+<body style="font-family:system-ui,sans-serif;background:#0a3b52;color:#fff;padding:32px;text-align:center;">
+  <h1>Exercise link not found</h1>
+  <p>This simulation link may have been reset or removed.</p>
+</body>
+</html>`,
+      404,
+    );
+  }
+
+  const deepLink = `hackyourmates://exercise/${encodeURIComponent(token)}`;
+  return c.html(`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>HackYourMates Exercise</title>
+</head>
+<body style="font-family:system-ui,sans-serif;background:#0a3b52;color:#ffffff;padding:32px;max-width:480px;margin:0 auto;text-align:center;">
+  <h1>You got phished!</h1>
+  <p>${escapeHtml(row.launcher_name)} sent you a HackYourMates practice simulation.</p>
+  <p style="margin-top:24px;">
+    <a href="${escapeHtml(deepLink)}" style="display:inline-block;background:#f7b538;color:#17242b;padding:14px 24px;border-radius:12px;text-decoration:none;font-weight:700;">Open HackYourMates Review</a>
+  </p>
+  <script>
+    setTimeout(function() { window.location.href = ${JSON.stringify(deepLink)}; }, 100);
+  </script>
+</body>
+</html>`);
+});
+
+app.get("/.well-known/assetlinks.json", (c) => {
+  return c.json([
+    {
+      relation: ["delegate_permission/common.handle_all_urls"],
+      target: {
+        namespace: "android_app",
+        package_name: "com.hackyourmates.app",
+        sha256_cert_fingerprints: [
+          "FA:C6:17:45:DC:09:03:78:6F:B9:ED:E6:2A:96:2B:39:9F:73:48:F0:BB:6F:89:9B:83:32:66:75:91:03:3B:9C",
+        ],
+      },
+    },
+  ]);
+});
+
+// ============================================================================
+// Health & Auth & Invites
+// ============================================================================
+
+app.get("/api/health", async (c) => {
+  await ensureSeededIfEmpty(c.env.DB);
+  return c.json({
+    ok: true,
+    service: "hackyourmates-backend",
+    demoMode: c.env.DEMO_MODE === "1",
+    timestamp: nowMs(),
+  });
+});
+
+app.get("/api/invites/:code", async (c) => {
+  await ensureSeededIfEmpty(c.env.DB);
+  const code = c.req.param("code").trim().toUpperCase();
+  const group = await c.env.DB.prepare(
+    `SELECT g.id, g.name, g.description, g.invite_code, a.name AS owner_name
+     FROM groups g
+     JOIN accounts a ON a.id = g.owner_id
+     WHERE UPPER(g.invite_code) = ?`,
+  )
+    .bind(code)
+    .first<{
+      id: string;
+      name: string;
+      description: string;
+      invite_code: string;
+      owner_name: string;
+    }>();
+
+  if (!group) {
+    return c.json({ error: "This invite has expired" }, 404);
+  }
+
+  const countRow = await c.env.DB.prepare(
+    "SELECT COUNT(*) AS cnt FROM group_memberships WHERE group_id = ?",
+  )
+    .bind(group.id)
+    .first<{ cnt: number }>();
+
+  return c.json({
+    code: group.invite_code,
+    inviteCode: group.invite_code,
+    groupId: group.id,
+    groupName: group.name,
+    description: group.description,
+    groupDescription: group.description,
+    ownerName: group.owner_name,
+    memberCount: countRow?.cnt ?? 0,
+    valid: true,
+  });
+});
+
+app.post("/api/join/:code", async (c) => {
+  await ensureSeededIfEmpty(c.env.DB);
+  const code = c.req.param("code").trim().toUpperCase();
+  const group = await c.env.DB.prepare(
+    `SELECT g.id, g.name, g.invite_code, a.name AS owner_name
+     FROM groups g
+     JOIN accounts a ON a.id = g.owner_id
+     WHERE UPPER(g.invite_code) = ?`,
+  )
+    .bind(code)
+    .first<{ id: string; name: string; invite_code: string; owner_name: string }>();
+
+  if (!group) {
+    return c.json({ error: "This invite has expired" }, 404);
+  }
+
+  const body = await c.req.json<{ name?: string; email?: string; phone?: string }>().catch(() => null);
+  const name = body?.name?.trim() ?? "";
+  const email = normalizeEmail(body?.email ?? "");
+  const phone = body?.phone?.trim() || null;
+
+  if (!name) {
+    return c.json({ error: "Name is required" }, 400);
+  }
+  if (!isValidEmail(email)) {
+    return c.json({ error: "Valid email is required" }, 400);
+  }
+
+  const existing = await c.env.DB.prepare("SELECT id FROM accounts WHERE LOWER(email) = ?")
+    .bind(email)
+    .first<{ id: string }>();
+
+  if (existing) {
+    return c.json({ error: "This email already has an account. Sign in." }, 409);
+  }
+
+  const now = nowMs();
+  const accountId = generateId();
+
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      `INSERT INTO accounts (id, name, email, phone, password_hash, is_simulated, created_at)
+       VALUES (?, ?, ?, ?, ?, 0, ?)`,
+    ).bind(accountId, name, email, phone, unusablePasswordHash(), now),
+    c.env.DB.prepare(
+      `INSERT INTO group_memberships (account_id, group_id, joined_at, exercise_consented_at)
+       VALUES (?, ?, ?, NULL)`,
+    ).bind(accountId, group.id, now),
+  ]);
+
+  const token = await createSession(c.env.DB, accountId);
+
+  const accountSummary = {
+    id: accountId,
+    name,
+    email,
+    phone,
+    activeGroupId: group.id,
+  };
+
+  return c.json(
+    {
+      token,
+      user: accountSummary,
+      account: accountSummary,
+      groupId: group.id,
+      groupName: group.name,
+      ownerName: group.owner_name,
+      group: {
+        id: group.id,
+        name: group.name,
+        inviteCode: group.invite_code,
+        ownerName: group.owner_name,
+      },
+    },
+    201,
+  );
+});
+
+app.post("/api/auth/login", async (c) => {
+  await ensureSeededIfEmpty(c.env.DB);
+  const body = await c.req.json<{ email?: string; password?: string }>().catch(() => null);
+  const email = normalizeEmail(body?.email ?? "");
+  const password = body?.password ?? "";
+
+  if (!email || !password) {
+    return c.json({ error: "Email and password are required" }, 400);
+  }
+
+  const account = await c.env.DB.prepare(
+    "SELECT id, name, email, phone, password_hash, is_simulated, created_at FROM accounts WHERE LOWER(email) = ?",
+  )
+    .bind(email)
+    .first<AccountRow>();
+
+  if (!account || account.is_simulated === 1) {
+    return c.json({ error: "Invalid email or password" }, 401);
+  }
+
+  const valid = await verifyPassword(password, account.password_hash);
+  if (!valid) {
+    return c.json({ error: "Invalid email or password" }, 401);
+  }
+
+  const token = await createSession(c.env.DB, account.id);
+  const firstGroup = await c.env.DB.prepare(
+    `SELECT g.id, g.name, a.name AS owner_name
+     FROM group_memberships gm
+     JOIN groups g ON g.id = gm.group_id
+     JOIN accounts a ON a.id = g.owner_id
+     WHERE gm.account_id = ?
+     ORDER BY gm.joined_at ASC
+     LIMIT 1`,
+  )
+    .bind(account.id)
+    .first<{ id: string; name: string; owner_name: string }>();
+
+  const accountSummary = {
+    id: account.id,
+    name: account.name,
+    email: account.email,
+    phone: account.phone,
+    activeGroupId: firstGroup?.id ?? null,
+  };
+
+  return c.json({
+    token,
+    user: accountSummary,
+    account: accountSummary,
+    groupId: firstGroup?.id ?? null,
+    groupName: firstGroup?.name ?? null,
+    ownerName: firstGroup?.owner_name ?? null,
+  });
+});
+
+app.get("/api/me", async (c) => {
+  const auth = await requireAuth(c);
+  if (!auth) {
+    return c.json({ error: "Authentication required" }, 401);
+  }
+
+  const groupsRes = await c.env.DB.prepare(
+    `SELECT g.id, g.name, g.description, g.invite_code, g.owner_id,
+            a.name AS owner_name, gm.joined_at, gm.exercise_consented_at
+     FROM group_memberships gm
+     JOIN groups g ON g.id = gm.group_id
+     JOIN accounts a ON a.id = g.owner_id
+     WHERE gm.account_id = ?
+     ORDER BY gm.joined_at ASC`,
+  )
+    .bind(auth.account.id)
+    .all<{
+      id: string;
+      name: string;
+      description: string;
+      invite_code: string;
+      owner_id: string;
+      owner_name: string;
+      joined_at: number;
+      exercise_consented_at: number | null;
+    }>();
+
+  const consentsRes = await c.env.DB.prepare(
+    `SELECT id, group_id, consented_at, text_version
+     FROM voice_consents
+     WHERE account_id = ? AND revoked_at IS NULL`,
+  )
+    .bind(auth.account.id)
+    .all<{ id: string; group_id: string; consented_at: number; text_version: string }>();
+
+  const voiceConsentByGroup = new Map<string, { consentedAt: number; textVersion: string }>();
+  for (const row of consentsRes.results) {
+    voiceConsentByGroup.set(row.group_id, {
+      consentedAt: row.consented_at,
+      textVersion: row.text_version,
+    });
+  }
+
+  const voiceClone = await getLatestVoiceClone(c.env.DB, auth.account.id);
+  const latestInterview = await c.env.DB.prepare(
+    `SELECT id, group_id, context_json, created_at
+     FROM interviews
+     WHERE account_id = ?
+     ORDER BY created_at DESC
+     LIMIT 1`,
+  )
+    .bind(auth.account.id)
+    .first<{ id: string; group_id: string; context_json: string; created_at: number }>();
+
+  const groups = groupsRes.results.map((g) => {
+    const vc = voiceConsentByGroup.get(g.id);
+    return {
+      id: g.id,
+      name: g.name,
+      description: g.description,
+      inviteCode: g.invite_code,
+      ownerId: g.owner_id,
+      ownerName: g.owner_name,
+      isOwner: g.owner_id === auth.account.id,
+      exerciseConsent: g.exercise_consented_at !== null,
+      exerciseConsentedAt: g.exercise_consented_at,
+      voiceConsent: Boolean(vc),
+      voiceConsentedAt: vc?.consentedAt ?? null,
+    };
+  });
+
+  return c.json({
+    id: auth.account.id,
+    name: auth.account.name,
+    email: auth.account.email,
+    phone: auth.account.phone,
+    hasVoiceClone: Boolean(voiceClone && voiceClone.status === "ready"),
+    voiceCloneStatus: voiceClone?.status ?? "none",
+    voiceId: voiceClone?.voice_id || null,
+    activeGroupId: groups[0]?.id ?? null,
+    account: {
+      id: auth.account.id,
+      name: auth.account.name,
+      email: auth.account.email,
+      phone: auth.account.phone,
+    },
+    voiceClone: voiceClone
+      ? {
+          id: voiceClone.id,
+          provider: voiceClone.provider,
+          voiceId: voiceClone.voice_id,
+          status: voiceClone.status,
+          createdAt: voiceClone.created_at,
+        }
+      : null,
+    interviewContext: latestInterview
+      ? safeJsonParse<InterviewContext | null>(latestInterview.context_json, null)
+      : null,
+    groups,
+  });
+});
+
+// ============================================================================
+// Onboarding: Consent, Voice Delete, Interview, TTS
+// ============================================================================
+
+app.post("/api/onboarding/consent", async (c) => {
+  const auth = await requireAuth(c);
+  if (!auth) {
+    return c.json({ error: "Authentication required" }, 401);
+  }
+
+  const body = await c.req
+    .json<{
+      groupId?: string;
+      exerciseConsent?: boolean;
+      voiceConsent?: boolean;
+      textVersion?: string;
+    }>()
+    .catch(() => null);
+
+  let groupId = body?.groupId?.trim();
+  if (!groupId) {
+    const firstMembership = await c.env.DB.prepare(
+      "SELECT group_id FROM group_memberships WHERE account_id = ? ORDER BY joined_at DESC LIMIT 1",
+    )
+      .bind(auth.account.id)
+      .first<{ group_id: string }>();
+    groupId = firstMembership?.group_id;
+  }
+
+  if (!groupId) {
+    return c.json({ error: "No group membership found" }, 404);
+  }
+
+  const membership = await c.env.DB.prepare(
+    "SELECT account_id FROM group_memberships WHERE account_id = ? AND group_id = ?",
+  )
+    .bind(auth.account.id, groupId)
+    .first<{ account_id: string }>();
+
+  if (!membership) {
+    return c.json({ error: "You are not a member of this group" }, 403);
+  }
+
+  const now = nowMs();
+  const exerciseConsent = Boolean(body?.exerciseConsent);
+  const voiceConsent = Boolean(body?.voiceConsent);
+  const textVersion = body?.textVersion?.trim() || DEFAULT_VOICE_CONSENT_VERSION;
+
+  await c.env.DB.prepare(
+    "UPDATE group_memberships SET exercise_consented_at = ? WHERE account_id = ? AND group_id = ?",
+  )
+    .bind(exerciseConsent ? now : null, auth.account.id, groupId)
+    .run();
+
+  if (voiceConsent) {
+    await c.env.DB.prepare(
+      "UPDATE voice_consents SET revoked_at = ? WHERE account_id = ? AND group_id = ? AND revoked_at IS NULL",
+    )
+      .bind(now, auth.account.id, groupId)
+      .run();
+    await c.env.DB.prepare(
+      `INSERT INTO voice_consents (id, account_id, group_id, consented_at, text_version, revoked_at)
+       VALUES (?, ?, ?, ?, ?, NULL)`,
+    )
+      .bind(generateId(), auth.account.id, groupId, now, textVersion)
+      .run();
+  } else {
+    await c.env.DB.prepare(
+      "UPDATE voice_consents SET revoked_at = ? WHERE account_id = ? AND group_id = ? AND revoked_at IS NULL",
+    )
+      .bind(now, auth.account.id, groupId)
+      .run();
+  }
+
+  return c.json({
+    ok: true,
+    groupId,
+    exerciseConsent,
+    voiceConsent,
+    consentedAt: now,
+    textVersion,
+  });
+});
+
+app.delete("/api/voice", async (c) => {
+  const auth = await requireAuth(c);
+  if (!auth) {
+    return c.json({ error: "Authentication required" }, 401);
+  }
+
+  const now = nowMs();
+  await c.env.DB.prepare(
+    "UPDATE voice_consents SET revoked_at = ? WHERE account_id = ? AND revoked_at IS NULL",
+  )
+    .bind(now, auth.account.id)
+    .run();
+
+  const activeClones = await c.env.DB.prepare(
+    "SELECT id, voice_id FROM voice_clones WHERE account_id = ? AND deleted_at IS NULL",
+  )
+    .bind(auth.account.id)
+    .all<{ id: string; voice_id: string }>();
+
+  let deletedClones = 0;
+  for (const clone of activeClones.results) {
+    if (clone.voice_id && !clone.voice_id.startsWith("local-")) {
+      await deleteVoice(c.env.ELEVENLABS_API_KEY, clone.voice_id);
+    }
+    await c.env.DB.prepare(
+      "UPDATE voice_clones SET status = 'deleted', deleted_at = ? WHERE id = ?",
+    )
+      .bind(now, clone.id)
+      .run();
+    deletedClones += 1;
+  }
+
+  return c.json({
+    ok: true,
+    deleted: true,
+    message: "Voice data and clone deleted.",
+    revokedAt: now,
+    deletedClones,
+  });
+});
+
+app.get("/api/onboarding/interview/questions", async (c) => {
+  const auth = await requireAuth(c);
+  if (!auth) {
+    return c.json({ error: "Authentication required" }, 401);
+  }
+
+  const requestedGroupId = c.req.query("groupId")?.trim();
+  const groupRow = requestedGroupId
+    ? await c.env.DB.prepare(
+        `SELECT g.id, g.name, a.name AS owner_name
+         FROM groups g
+         JOIN group_memberships gm ON gm.group_id = g.id
+         JOIN accounts a ON a.id = g.owner_id
+         WHERE g.id = ? AND gm.account_id = ?`,
+      )
+        .bind(requestedGroupId, auth.account.id)
+        .first<{ id: string; name: string; owner_name: string }>()
+    : await c.env.DB.prepare(
+        `SELECT g.id, g.name, a.name AS owner_name
+         FROM group_memberships gm
+         JOIN groups g ON g.id = gm.group_id
+         JOIN accounts a ON a.id = g.owner_id
+         WHERE gm.account_id = ?
+         ORDER BY gm.joined_at DESC
+         LIMIT 1`,
+      )
+        .bind(auth.account.id)
+        .first<{ id: string; name: string; owner_name: string }>();
+
+  const ownerName = groupRow?.owner_name || "Paul";
+  const questions = buildInterviewQuestions(ownerName);
+
+  return c.json({
+    groupId: groupRow?.id ?? null,
+    groupName: groupRow?.name ?? null,
+    ownerName,
+    questions,
+  });
+});
+
+app.get("/api/tts", async (c) => {
+  const auth = await requireAuth(c);
+  if (!auth) {
+    return c.json({ error: "Authentication required" }, 401);
+  }
+
+  const text = c.req.query("text")?.trim() ?? "";
+  if (!text) {
+    return c.json({ error: "text query param is required" }, 400);
+  }
+  if (text.length > 500) {
+    return c.json({ error: "text query param must be 500 characters or fewer" }, 400);
+  }
+
+  const requestedVoiceId = c.req.query("voiceId")?.trim() || undefined;
+  let allowedVoiceId: string | undefined;
+  if (requestedVoiceId) {
+    const ownedClone = await c.env.DB.prepare(
+      `SELECT voice_id FROM voice_clones
+       WHERE account_id = ? AND voice_id = ? AND deleted_at IS NULL AND status = 'ready'
+       LIMIT 1`,
+    )
+      .bind(auth.account.id, requestedVoiceId)
+      .first<{ voice_id: string }>();
+    if (!ownedClone) {
+      return c.json({ error: "Forbidden voiceId" }, 403);
+    }
+    allowedVoiceId = ownedClone.voice_id;
+  }
+
+  const effectiveVoiceId = allowedVoiceId ?? DEFAULT_STOCK_VOICE_ID;
+  const cacheKey = `tts-cache/${await sha256Hex(`${effectiveVoiceId}:${text}`)}.mp3`;
+  const cached = await getMedia(c.env.MEDIA_KV, cacheKey);
+  if (cached) {
+    return new Response(cached.data, {
+      status: 200,
+      headers: {
+        "Content-Type": cached.contentType,
+        "Cache-Control": "private, max-age=86400",
+        "X-TTS-Cache": "HIT",
+      },
+    });
+  }
+
+  const tts = await synthesizeSpeech(c.env.ELEVENLABS_API_KEY, allowedVoiceId, text);
+  if (!tts.ok) {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        "X-TTS-Fallback": "unconfigured",
+      },
+    });
+  }
+
+  await putMedia(c.env.MEDIA_KV, cacheKey, tts.audio, tts.contentType);
+
+  return new Response(tts.audio, {
+    status: 200,
+    headers: {
+      "Content-Type": tts.contentType,
+      "Cache-Control": "private, max-age=86400",
+      "X-TTS-Cache": "MISS",
+    },
+  });
+});
+
+app.post("/api/onboarding/interview/answer", async (c) => {
+  const auth = await requireAuth(c);
+  if (!auth) {
+    return c.json({ error: "Authentication required" }, 401);
+  }
+
+  const contentType = c.req.header("Content-Type") ?? "";
+  let groupId = "";
+  let questionIndex = 0;
+  let questionText = "";
+  let fallbackTranscript = "";
+  let audioR2Key: string | null = null;
+  let audioMimeType: string | null = null;
+  let transcribedText = "";
+
+  if (contentType.includes("multipart/form-data")) {
+    const form = await c.req.formData();
+    groupId = String(form.get("groupId") ?? "").trim();
+    questionIndex = Number.parseInt(String(form.get("questionIndex") ?? "0"), 10) || 0;
+    questionText = String(form.get("question") ?? "").trim();
+    fallbackTranscript = String(
+      form.get("textAnswer") ?? form.get("transcript") ?? form.get("text") ?? "",
+    ).trim();
+
+    const maybeFile = form.get("audio") ?? form.get("file");
+    if (maybeFile && typeof maybeFile !== "string") {
+      const file = maybeFile as File;
+      const bytes = await file.arrayBuffer();
+      if (bytes.byteLength > 0) {
+        audioMimeType = file.type || "audio/webm";
+        const ext = parseMimeExtension(audioMimeType, file.name || "answer.webm");
+        const resolvedGroup = groupId || "default";
+        audioR2Key = `interviews/${auth.account.id}/${resolvedGroup}/q${questionIndex}-${nowMs()}.${ext}`;
+        await putMedia(c.env.MEDIA_KV, audioR2Key, bytes, audioMimeType);
+
+        const stt = await transcribeAudio(
+          c.env.ELEVENLABS_API_KEY,
+          bytes,
+          file.name || `answer.${ext}`,
+          audioMimeType,
+        );
+        if (stt.ok && stt.text) {
+          transcribedText = stt.text;
+        }
+      }
+    }
+  } else {
+    const body = await c.req
+      .json<{
+        groupId?: string;
+        questionIndex?: number;
+        question?: string;
+        textAnswer?: string;
+        transcript?: string;
+        text?: string;
+      }>()
+      .catch(() => null);
+    groupId = body?.groupId?.trim() ?? "";
+    questionIndex = body?.questionIndex ?? 0;
+    questionText = body?.question?.trim() ?? "";
+    fallbackTranscript = (body?.textAnswer ?? body?.transcript ?? body?.text ?? "").trim();
+  }
+
+  if (!groupId) {
+    const firstMembership = await c.env.DB.prepare(
+      "SELECT group_id FROM group_memberships WHERE account_id = ? ORDER BY joined_at DESC LIMIT 1",
+    )
+      .bind(auth.account.id)
+      .first<{ group_id: string }>();
+    groupId = firstMembership?.group_id ?? "";
+  }
+
+  if (!groupId) {
+    return c.json({ error: "No group membership found" }, 404);
+  }
+
+  const interviewMembership = await c.env.DB.prepare(
+    "SELECT account_id FROM group_memberships WHERE account_id = ? AND group_id = ?",
+  )
+    .bind(auth.account.id, groupId)
+    .first<{ account_id: string }>();
+  if (!interviewMembership) {
+    return c.json({ error: "You are not a member of this group" }, 403);
+  }
+
+  const finalTranscript = transcribedText || fallbackTranscript;
+  if (!finalTranscript && !audioR2Key) {
+    return c.json({ error: "Audio recording or text answer is required" }, 400);
+  }
+
+  const answerText = finalTranscript || "(voice answer recorded)";
+
+  const existing = await c.env.DB.prepare(
+    `SELECT id, answers_json, transcript, context_json, created_at
+     FROM interviews
+     WHERE account_id = ? AND group_id = ?
+     ORDER BY created_at DESC
+     LIMIT 1`,
+  )
+    .bind(auth.account.id, groupId)
+    .first<InterviewRow>();
+
+  const now = nowMs();
+  const answers = existing
+    ? safeJsonParse<InterviewAnswerItem[]>(existing.answers_json, [])
+    : [];
+
+  // Starting at questionIndex 0 begins a fresh interview pass so stale Q2 clips aren't reused.
+  const filtered =
+    questionIndex === 0
+      ? []
+      : answers.filter((a) => a.questionIndex !== questionIndex);
+  filtered.push({
+    questionIndex,
+    question: questionText || `Question ${questionIndex + 1}`,
+    transcript: answerText,
+    audioR2Key,
+    mimeType: audioMimeType,
+    createdAt: now,
+  });
+  filtered.sort((a, b) => a.questionIndex - b.questionIndex);
+
+  const combinedTranscript = filtered.map((a) => a.transcript).join("\n");
+  let interviewId = existing?.id;
+
+  if (!interviewId) {
+    interviewId = generateId();
+    await c.env.DB.prepare(
+      `INSERT INTO interviews (id, account_id, group_id, answers_json, transcript, context_json, created_at)
+       VALUES (?, ?, ?, ?, ?, '{}', ?)`,
+    )
+      .bind(interviewId, auth.account.id, groupId, JSON.stringify(filtered), combinedTranscript, now)
+      .run();
+  } else {
+    await c.env.DB.prepare(
+      "UPDATE interviews SET answers_json = ?, transcript = ? WHERE id = ?",
+    )
+      .bind(JSON.stringify(filtered), combinedTranscript, interviewId)
+      .run();
+  }
+
+  return c.json({
+    ok: true,
+    interviewId,
+    questionIndex,
+    transcript: answerText,
+    combinedTranscript,
+    audioR2Key,
+    nextQuestionIndex: questionIndex < 2 ? questionIndex + 1 : null,
+    completed: filtered.length >= 2 || questionIndex >= 1,
+    totalAudioSeconds: filtered.filter((a) => Boolean(a.audioR2Key)).length * 15,
+  });
+});
+
+app.post("/api/onboarding/interview/finish", async (c) => {
+  const auth = await requireAuth(c);
+  if (!auth) {
+    return c.json({ error: "Authentication required" }, 401);
+  }
+
+  const body = await c.req
+    .json<{ groupId?: string; transcript?: string }>()
+    .catch(() => ({} as { groupId?: string; transcript?: string }));
+
+  let groupId = body?.groupId?.trim();
+  if (!groupId) {
+    const firstMembership = await c.env.DB.prepare(
+      "SELECT group_id FROM group_memberships WHERE account_id = ? ORDER BY joined_at DESC LIMIT 1",
+    )
+      .bind(auth.account.id)
+      .first<{ group_id: string }>();
+    groupId = firstMembership?.group_id;
+  }
+
+  if (!groupId) {
+    return c.json({ error: "No group membership found" }, 404);
+  }
+
+  const finishMembership = await c.env.DB.prepare(
+    "SELECT account_id FROM group_memberships WHERE account_id = ? AND group_id = ?",
+  )
+    .bind(auth.account.id, groupId)
+    .first<{ account_id: string }>();
+  if (!finishMembership) {
+    return c.json({ error: "You are not a member of this group" }, 403);
+  }
+
+  const now = nowMs();
+  let interview = await c.env.DB.prepare(
+    `SELECT id, answers_json, transcript, context_json, created_at
+     FROM interviews
+     WHERE account_id = ? AND group_id = ?
+     ORDER BY created_at DESC
+     LIMIT 1`,
+  )
+    .bind(auth.account.id, groupId)
+    .first<InterviewRow>();
+
+  const transcript =
+    body?.transcript?.trim() ||
+    interview?.transcript ||
+    "Our university had a big data leak and I want to prepare my friends.";
+
+  const context = await extractInterviewContext(
+    {
+      apiKey: c.env.LLM_API_KEY,
+      apiUrl: c.env.LLM_API_URL,
+      model: c.env.LLM_MODEL,
+    },
+    transcript,
+    auth.account.name,
+  );
+
+  if (!interview) {
+    const id = generateId();
+    await c.env.DB.prepare(
+      `INSERT INTO interviews (id, account_id, group_id, answers_json, transcript, context_json, created_at)
+       VALUES (?, ?, ?, '[]', ?, ?, ?)`,
+    )
+      .bind(id, auth.account.id, groupId, transcript, JSON.stringify(context), now)
+      .run();
+    interview = {
+      id,
+      account_id: auth.account.id,
+      group_id: groupId,
+      answers_json: "[]",
+      transcript,
+      context_json: JSON.stringify(context),
+      created_at: now,
+    };
+  } else {
+    await c.env.DB.prepare(
+      "UPDATE interviews SET transcript = ?, context_json = ? WHERE id = ?",
+    )
+      .bind(transcript, JSON.stringify(context), interview.id)
+      .run();
+  }
+
+  // Only create a voice clone if active voice consent exists for this group
+  const consent = await hasActiveVoiceConsent(c.env.DB, auth.account.id, groupId);
+  let voiceCloneStatus: {
+    status: string;
+    voiceId: string | null;
+    error?: string;
+  } = { status: "skipped_no_consent", voiceId: null };
+
+  if (consent) {
+    const answers = safeJsonParse<InterviewAnswerItem[]>(interview.answers_json, []);
+    const samples: AudioSampleInput[] = [];
+
+    for (const ans of answers) {
+      if (!ans.audioR2Key) continue;
+      const obj = await getMedia(c.env.MEDIA_KV, ans.audioR2Key);
+      if (!obj) continue;
+      const bytes = obj.data;
+      if (bytes.byteLength === 0) continue;
+      const mimeType = ans.mimeType || obj.contentType || "audio/webm";
+      const ext = parseMimeExtension(mimeType, ans.audioR2Key);
+      samples.push({
+        bytes,
+        filename: `q${ans.questionIndex}.${ext}`,
+        mimeType,
+      });
+    }
+
+    if (samples.length === 0) {
+      voiceCloneStatus = { status: "no_audio_samples", voiceId: null };
+    } else {
+      const cloneId = generateId();
+      await c.env.DB.prepare(
+        `INSERT INTO voice_clones (id, account_id, provider, voice_id, status, created_at, deleted_at)
+         VALUES (?, ?, 'elevenlabs', '', 'cloning', ?, NULL)`,
+      )
+        .bind(cloneId, auth.account.id, now)
+        .run();
+
+      const runCloneTask = async (): Promise<{
+        status: string;
+        voiceId: string | null;
+        error?: string;
+      }> => {
+        const cloned = await createInstantVoiceClone(
+          c.env.ELEVENLABS_API_KEY,
+          `HackYourMates - ${auth.account.name}`,
+          samples,
+        );
+        if (cloned.ok) {
+          const prevClones = await c.env.DB.prepare(
+            `SELECT id, voice_id FROM voice_clones
+             WHERE account_id = ? AND id != ? AND deleted_at IS NULL`,
+          )
+            .bind(auth.account.id, cloneId)
+            .all<{ id: string; voice_id: string }>();
+
+          await c.env.DB.prepare(
+            "UPDATE voice_clones SET voice_id = ?, status = 'ready' WHERE id = ?",
+          )
+            .bind(cloned.voice_id, cloneId)
+            .run();
+
+          for (const prev of prevClones.results) {
+            await c.env.DB.prepare(
+              "UPDATE voice_clones SET deleted_at = ? WHERE id = ?",
+            )
+              .bind(nowMs(), prev.id)
+              .run();
+            if (prev.voice_id && !prev.voice_id.startsWith("local-")) {
+              await deleteVoice(c.env.ELEVENLABS_API_KEY, prev.voice_id);
+            }
+          }
+          return { status: "ready", voiceId: cloned.voice_id };
+        }
+        await c.env.DB.prepare(
+          "UPDATE voice_clones SET status = 'failed' WHERE id = ?",
+        )
+          .bind(cloneId)
+          .run();
+        return { status: "failed", voiceId: null, error: cloned.error };
+      };
+
+      const execCtx = (() => {
+        try {
+          return c.executionCtx;
+        } catch {
+          return null;
+        }
+      })();
+
+      if (execCtx) {
+        execCtx.waitUntil(runCloneTask().catch((err) => console.error("Background clone failed:", err)));
+        voiceCloneStatus = { status: "cloning", voiceId: null };
+      } else {
+        voiceCloneStatus = await runCloneTask();
+      }
+    }
+  }
+
+  return c.json({
+    ok: true,
+    interviewId: interview.id,
+    context,
+    plan: context,
+    transcript,
+    voiceCloneStatus: voiceCloneStatus.status,
+    voiceId: voiceCloneStatus.voiceId,
+    voiceClone: voiceCloneStatus,
+  });
+});
+
+// ============================================================================
+// Learn Endpoints
+// ============================================================================
+
+async function buildUserLearnState(db: D1Database, accountId: string) {
+  const completionsRes = await db
+    .prepare("SELECT lesson_slug FROM lesson_completions WHERE account_id = ?")
+    .bind(accountId)
+    .all<{ lesson_slug: string }>();
+  const completedSlugs = new Set(completionsRes.results.map((r) => r.lesson_slug));
+
+  const clone = await getLatestVoiceClone(db, accountId);
+  const hasVoiceClone = Boolean(clone && clone.status === "ready");
+  const stats = await computeAccountStats(db, accountId);
+
+  const latestInterview = await db
+    .prepare(
+      "SELECT context_json FROM interviews WHERE account_id = ? ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(accountId)
+    .first<{ context_json: string }>();
+  const ctx = latestInterview
+    ? safeJsonParse<InterviewContext | null>(latestInterview.context_json, null)
+    : null;
+
+  return buildLearnPayload({
+    completedSlugs,
+    hasVoiceClone,
+    spottingPoints: stats.spottingPoints,
+    launcherPoints: stats.launcherPoints,
+    hasLaunchedExercise: stats.hasLaunchedExercise,
+    hasBeenRevealed: stats.hasBeenRevealed,
+    interviewSummary: ctx?.summary ?? null,
+  });
+}
+
+app.get("/api/learn", async (c) => {
+  const auth = await requireAuth(c);
+  if (!auth) {
+    return c.json({ error: "Authentication required" }, 401);
+  }
+  const payload = await buildUserLearnState(c.env.DB, auth.account.id);
+  return c.json(payload);
+});
+
+app.post("/api/learn/:slug/complete", async (c) => {
+  const auth = await requireAuth(c);
+  if (!auth) {
+    return c.json({ error: "Authentication required" }, 401);
+  }
+
+  const slug = c.req.param("slug").trim();
+  const lesson = findLessonBySlug(slug);
+  if (!lesson) {
+    return c.json({ error: "Lesson not found" }, 404);
+  }
+
+  if (slug === "msn-02-hack-mates") {
+    const mod01 = await c.env.DB.prepare(
+      "SELECT lesson_slug FROM lesson_completions WHERE account_id = ? AND lesson_slug = 'mod-01-spot-phishing'",
+    )
+      .bind(auth.account.id)
+      .first<{ lesson_slug: string }>();
+    if (!mod01) {
+      return c.json({ error: "Complete MOD 01 first to unlock MSN 02" }, 403);
+    }
+  }
+
+  const completeBody = await c.req
+    .json<{ answers?: number[]; correctCount?: number }>()
+    .catch(() => null);
+  if (
+    completeBody &&
+    typeof completeBody.correctCount === "number" &&
+    lesson.questions.length > 0 &&
+    completeBody.correctCount < lesson.questions.length
+  ) {
+    return c.json(
+      { error: "Answer all questions correctly to secure this module." },
+      400,
+    );
+  }
+
+  await c.env.DB.prepare(
+    `INSERT INTO lesson_completions (account_id, lesson_slug, completed_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(account_id, lesson_slug) DO NOTHING`,
+  )
+    .bind(auth.account.id, slug, nowMs())
+    .run();
+
+  const payload = await buildUserLearnState(c.env.DB, auth.account.id);
+  return c.json({
+    ok: true,
+    slug,
+    completedSlug: slug,
+    secured: true,
+    xpAwarded: 25,
+    totalXp: payload.xp,
+    unlockedModuleSlug: slug === "mod-01-spot-phishing" ? "msn-02-hack-mates" : null,
+    ...payload,
+  });
+});
+
+// ============================================================================
+// Practice, Groups, Exercises, Live Bites
+// ============================================================================
+
+app.get("/api/practice", async (c) => {
+  const auth = await requireAuth(c);
+  if (!auth) {
+    return c.json({ error: "Authentication required" }, 401);
+  }
+
+  const groupsRes = await c.env.DB.prepare(
+    `SELECT g.id, g.name, g.description, g.invite_code, g.owner_id,
+            a.name AS owner_name, gm.exercise_consented_at
+     FROM group_memberships gm
+     JOIN groups g ON g.id = gm.group_id
+     JOIN accounts a ON a.id = g.owner_id
+     WHERE gm.account_id = ?
+     ORDER BY gm.joined_at ASC`,
+  )
+    .bind(auth.account.id)
+    .all<{
+      id: string;
+      name: string;
+      description: string;
+      invite_code: string;
+      owner_id: string;
+      owner_name: string;
+      exercise_consented_at: number | null;
+    }>();
+
+  const requestedGroupId = c.req.query("groupId")?.trim();
+  const activeGroupRow =
+    (requestedGroupId
+      ? groupsRes.results.find((g) => g.id === requestedGroupId)
+      : undefined) ?? groupsRes.results[0];
+
+  if (!activeGroupRow) {
+    return c.json({
+      groups: [],
+      activeGroup: null,
+      members: [],
+      attackLog: [],
+      ranking: [],
+      badges: [],
+      recommendedScenario: "university-account-reverification",
+      canUseVoiceCall: false,
+    });
+  }
+
+  await materializeSimulatedOutcomes(c.env.DB, activeGroupRow.id);
+
+  const membersRes = await c.env.DB.prepare(
+    `SELECT a.id, a.name, a.email, a.is_simulated, gm.joined_at, gm.exercise_consented_at
+     FROM group_memberships gm
+     JOIN accounts a ON a.id = gm.account_id
+     WHERE gm.group_id = ?
+     ORDER BY a.is_simulated ASC, gm.joined_at ASC`,
+  )
+    .bind(activeGroupRow.id)
+    .all<{
+      id: string;
+      name: string;
+      email: string;
+      is_simulated: number;
+      joined_at: number;
+      exercise_consented_at: number | null;
+    }>();
+
+  const voiceConsentsRes = await c.env.DB.prepare(
+    `SELECT account_id FROM voice_consents WHERE group_id = ? AND revoked_at IS NULL`,
+  )
+    .bind(activeGroupRow.id)
+    .all<{ account_id: string }>();
+  const voiceConsentedIds = new Set(voiceConsentsRes.results.map((r) => r.account_id));
+
+  const members = membersRes.results.map((m) => ({
+    id: m.id,
+    name: m.name,
+    email: m.email,
+    firstName: firstNameOf(m.name),
+    isSimulated: m.is_simulated === 1,
+    isOwner: m.id === activeGroupRow.owner_id,
+    isSelf: m.id === auth.account.id,
+    exerciseConsent: m.exercise_consented_at !== null,
+    exerciseConsented: m.exercise_consented_at !== null,
+    voiceConsent: voiceConsentedIds.has(m.id),
+    voiceConsented: voiceConsentedIds.has(m.id),
+  }));
+
+  // Attack log obeying GLOSSARY privacy rules:
+  // Every member sees reported or revealed outcomes (non-test); pending and test runs visible only to launcher.
+  const logRes = await c.env.DB.prepare(
+    `SELECT e.id AS exercise_id, e.launcher_id, la.name AS launcher_name,
+            e.scenario, e.channels, e.is_test_run, e.created_at,
+            em.id AS message_id, em.recipient_id, ra.name AS recipient_name,
+            em.delivery_status, em.outcome, em.revealed_at, em.reported_at,
+            c.status AS call_status
+     FROM exercise_messages em
+     JOIN exercises e ON e.id = em.exercise_id
+     JOIN accounts la ON la.id = e.launcher_id
+     JOIN accounts ra ON ra.id = em.recipient_id
+     LEFT JOIN calls c ON c.exercise_id = e.id AND c.recipient_id = em.recipient_id
+     WHERE e.group_id = ?
+       AND (
+         e.launcher_id = ?
+         OR (e.is_test_run = 0 AND em.outcome IN ('clicked', 'reported'))
+       )
+     ORDER BY e.created_at DESC, ra.name ASC`,
+  )
+    .bind(activeGroupRow.id, auth.account.id)
+    .all<{
+      exercise_id: string;
+      launcher_id: string;
+      launcher_name: string;
+      scenario: string;
+      channels: string;
+      is_test_run: number;
+      created_at: number;
+      message_id: string;
+      recipient_id: string;
+      recipient_name: string;
+      delivery_status: string;
+      outcome: ExerciseOutcome;
+      revealed_at: number | null;
+      reported_at: number | null;
+      call_status: string | null;
+    }>();
+
+  // Compute group ranking from non-test exercise messages
+  const groupMessagesRes = await c.env.DB.prepare(
+    `SELECT e.launcher_id, em.recipient_id, em.outcome
+     FROM exercise_messages em
+     JOIN exercises e ON e.id = em.exercise_id
+     WHERE e.group_id = ? AND e.is_test_run = 0`,
+  )
+    .bind(activeGroupRow.id)
+    .all<{ launcher_id: string; recipient_id: string; outcome: ExerciseOutcome }>();
+
+  const spottingMap = new Map<string, number>();
+  const launcherMap = new Map<string, number>();
+  for (const row of groupMessagesRes.results) {
+    if (row.outcome === "reported") {
+      spottingMap.set(row.recipient_id, (spottingMap.get(row.recipient_id) ?? 0) + 1);
+    } else if (row.outcome === "clicked") {
+      launcherMap.set(row.launcher_id, (launcherMap.get(row.launcher_id) ?? 0) + 1);
+    }
+  }
+
+  const ranking = members
+    .map((m) => {
+      const spottingPoints = spottingMap.get(m.id) ?? 0;
+      const launcherPoints = launcherMap.get(m.id) ?? 0;
+      const totalPoints = spottingPoints + launcherPoints;
+      return {
+        accountId: m.id,
+        name: m.name,
+        isSimulated: m.isSimulated,
+        spottingPoints,
+        spottedCount: spottingPoints,
+        launcherPoints,
+        totalPoints,
+        xp: totalPoints * 10,
+        isMe: m.id === auth.account.id,
+      };
+    })
+    .sort(
+      (a, b) =>
+        b.totalPoints - a.totalPoints ||
+        b.spottingPoints - a.spottingPoints ||
+        a.name.localeCompare(b.name),
+    );
+
+  const voiceClone = await getLatestVoiceClone(c.env.DB, auth.account.id);
+  const myVoiceConsent = voiceConsentedIds.has(auth.account.id);
+  const latestInterview = await c.env.DB.prepare(
+    `SELECT context_json FROM interviews WHERE account_id = ? AND group_id = ? ORDER BY created_at DESC LIMIT 1`,
+  )
+    .bind(auth.account.id, activeGroupRow.id)
+    .first<{ context_json: string }>();
+  const ctx = latestInterview
+    ? safeJsonParse<InterviewContext | null>(latestInterview.context_json, null)
+    : null;
+
+  const learnState = await buildUserLearnState(c.env.DB, auth.account.id);
+
+  const receivingCount = members.filter((m) => m.exerciseConsent).length;
+  const hasVoiceClone = Boolean(voiceClone && voiceClone.status === "ready");
+  const activeGroupDto = {
+    id: activeGroupRow.id,
+    name: activeGroupRow.name,
+    description: activeGroupRow.description,
+    inviteCode: activeGroupRow.invite_code,
+    ownerId: activeGroupRow.owner_id,
+    ownerName: activeGroupRow.owner_name,
+    memberCount: members.length,
+    receivingCount,
+    isOwner: activeGroupRow.owner_id === auth.account.id,
+    exerciseConsent: activeGroupRow.exercise_consented_at !== null,
+    voiceConsent: myVoiceConsent,
+  };
+
+  return c.json({
+    groups: groupsRes.results.map((g) => ({
+      id: g.id,
+      name: g.name,
+      description: g.description,
+      inviteCode: g.invite_code,
+      ownerId: g.owner_id,
+      ownerName: g.owner_name,
+      memberCount: g.id === activeGroupRow.id ? members.length : 1,
+      receivingCount: g.id === activeGroupRow.id ? receivingCount : 0,
+      isOwner: g.owner_id === auth.account.id,
+      exerciseConsent: g.exercise_consented_at !== null,
+      voiceConsent: voiceConsentedIds.has(auth.account.id) && g.id === activeGroupRow.id,
+    })),
+    activeGroup: activeGroupDto,
+    members,
+    canReceiveExercises: activeGroupRow.exercise_consented_at !== null,
+    hasVoiceConsent: myVoiceConsent,
+    hasVoiceClone,
+    canUseVoiceCall: myVoiceConsent && hasVoiceClone,
+    voiceCloneStatus: voiceClone?.status ?? "none",
+    recommendedScenario:
+      ctx?.recommended_scenario ?? "university-account-reverification",
+    recommendedChannels: ctx?.recommended_channels ?? ["email", "voice_call"],
+    attackLog: logRes.results.map((r) => ({
+      id: r.message_id,
+      exerciseId: r.exercise_id,
+      messageId: r.message_id,
+      launcherId: r.launcher_id,
+      launcherName: r.launcher_name,
+      recipientId: r.recipient_id,
+      recipientName: r.recipient_name,
+      scenario: r.scenario,
+      channels: r.channels,
+      isTestRun: r.is_test_run === 1,
+      isLauncher: r.launcher_id === auth.account.id,
+      deliveryStatus: r.delivery_status,
+      callStatus: r.call_status,
+      outcome: r.outcome,
+      outcomeLabel:
+        r.outcome === "clicked"
+          ? "Took the bait"
+          : r.outcome === "reported"
+            ? "Spotted it"
+            : "Waiting",
+      createdAt: r.created_at,
+      timeAgo: "just now",
+      revealedAt: r.revealed_at,
+      reportedAt: r.reported_at,
+    })),
+    ranking,
+    badges: learnState.badges,
+  });
+});
+
+app.post("/api/groups", async (c) => {
+  const auth = await requireAuth(c);
+  if (!auth) {
+    return c.json({ error: "Authentication required" }, 401);
+  }
+
+  const body = await c.req
+    .json<{ name?: string; description?: string; exerciseConsent?: boolean }>()
+    .catch(() => null);
+  const name = body?.name?.trim() ?? "";
+  const description = body?.description?.trim() ?? "";
+  if (!name) {
+    return c.json({ error: "Group name is required" }, 400);
+  }
+
+  const now = nowMs();
+  const groupId = generateId();
+  const inviteCode = generateCode(8);
+  const consentedAt = body?.exerciseConsent === false ? null : now;
+
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      `INSERT INTO groups (id, name, description, invite_code, owner_id, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    ).bind(groupId, name, description, inviteCode, auth.account.id, now),
+    c.env.DB.prepare(
+      `INSERT INTO group_memberships (account_id, group_id, joined_at, exercise_consented_at)
+       VALUES (?, ?, ?, ?)`,
+    ).bind(auth.account.id, groupId, now, consentedAt),
+  ]);
+
+  const createdGroup = {
+    id: groupId,
+    name,
+    description,
+    inviteCode,
+    ownerId: auth.account.id,
+    ownerName: auth.account.name,
+    memberCount: 1,
+    receivingCount: consentedAt !== null ? 1 : 0,
+    exerciseConsent: consentedAt !== null,
+  };
+
+  return c.json(
+    {
+      ok: true,
+      ...createdGroup,
+      group: createdGroup,
+    },
+    201,
+  );
+});
+
+app.post("/api/groups/join", async (c) => {
+  const auth = await requireAuth(c);
+  if (!auth) {
+    return c.json({ error: "Authentication required" }, 401);
+  }
+
+  const body = await c.req.json<{ inviteCode?: string }>().catch(() => null);
+  const code = body?.inviteCode?.trim().toUpperCase() ?? "";
+  if (!code) {
+    return c.json({ error: "Invite code is required" }, 400);
+  }
+
+  const group = await c.env.DB.prepare(
+    "SELECT id, name, description, invite_code, owner_id FROM groups WHERE UPPER(invite_code) = ?",
+  )
+    .bind(code)
+    .first<GroupRow>();
+  if (!group) {
+    return c.json({ error: "Invite code not found" }, 404);
+  }
+
+  await c.env.DB.prepare(
+    `INSERT INTO group_memberships (account_id, group_id, joined_at, exercise_consented_at)
+     VALUES (?, ?, ?, NULL)
+     ON CONFLICT(account_id, group_id) DO NOTHING`,
+  )
+    .bind(auth.account.id, group.id, nowMs())
+    .run();
+
+  const joinedGroup = {
+    id: group.id,
+    name: group.name,
+    description: group.description,
+    inviteCode: group.invite_code,
+    ownerId: group.owner_id,
+  };
+
+  return c.json({
+    ok: true,
+    ...joinedGroup,
+    group: joinedGroup,
+  });
+});
+
+app.post("/api/exercises", async (c) => {
+  const auth = await requireAuth(c);
+  if (!auth) {
+    return c.json({ error: "Authentication required" }, 401);
+  }
+
+  const body = await c.req
+    .json<{
+      groupId?: string;
+      scenario?: string;
+      channels?: string[] | string;
+      recipientIds?: string[];
+      targetIds?: string[];
+      isTestRun?: boolean;
+    }>()
+    .catch(() => null);
+
+  let groupId = body?.groupId?.trim();
+  if (!groupId) {
+    const firstMembership = await c.env.DB.prepare(
+      "SELECT group_id FROM group_memberships WHERE account_id = ? ORDER BY joined_at ASC LIMIT 1",
+    )
+      .bind(auth.account.id)
+      .first<{ group_id: string }>();
+    groupId = firstMembership?.group_id;
+  }
+
+  if (!groupId) {
+    return c.json({ error: "No group found for this account" }, 404);
+  }
+
+  const membership = await c.env.DB.prepare(
+    `SELECT g.id, g.name
+     FROM group_memberships gm
+     JOIN groups g ON g.id = gm.group_id
+     WHERE gm.account_id = ? AND gm.group_id = ?`,
+  )
+    .bind(auth.account.id, groupId)
+    .first<{ id: string; name: string }>();
+
+  if (!membership) {
+    return c.json({ error: "You are not a member of this group" }, 403);
+  }
+
+  const scenario = body?.scenario?.trim() || "university-account-reverification";
+  const isTestRun = Boolean(body?.isTestRun);
+  const rawChannels = Array.isArray(body?.channels)
+    ? body.channels
+    : typeof body?.channels === "string"
+      ? body.channels.split(",")
+      : ["email"];
+  const normalizedChannelSet = new Set(
+    rawChannels.map((ch) => ch.trim().toLowerCase()).filter(Boolean),
+  );
+  if (normalizedChannelSet.size === 0) {
+    normalizedChannelSet.add("email");
+  }
+  const wantsCall =
+    normalizedChannelSet.has("call") || normalizedChannelSet.has("voice_call");
+  const channelsString = wantsCall ? "email,call" : "email";
+
+  // Check voice consent & clone if voice call channel is requested
+  const voiceConsent = wantsCall
+    ? await hasActiveVoiceConsent(c.env.DB, auth.account.id, groupId)
+    : null;
+  let voiceClone = wantsCall
+    ? await getLatestVoiceClone(c.env.DB, auth.account.id)
+    : null;
+
+  if (wantsCall && !voiceConsent) {
+    return c.json(
+      { error: "Voice consent is required before launching voice-call exercises" },
+      400,
+    );
+  }
+
+  // Wait briefly if a background voice clone is still finishing
+  if (wantsCall && voiceClone?.status === "cloning") {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      voiceClone = await getLatestVoiceClone(c.env.DB, auth.account.id);
+      if (!voiceClone || voiceClone.status !== "cloning") {
+        break;
+      }
+    }
+  }
+
+  if (wantsCall && (!voiceClone || voiceClone.status !== "ready" || !voiceClone.voice_id)) {
+    return c.json(
+      { error: "Voice clone is not ready yet. Complete the voice interview with mic audio first." },
+      400,
+    );
+  }
+
+  // Determine recipients
+  type TargetAccount = {
+    id: string;
+    name: string;
+    email: string;
+    is_simulated: number;
+  };
+  let targets: TargetAccount[] = [];
+
+  if (isTestRun) {
+    targets = [
+      {
+        id: auth.account.id,
+        name: auth.account.name,
+        email: auth.account.email,
+        is_simulated: 0,
+      },
+    ];
+  } else {
+    const eligibleRes = await c.env.DB.prepare(
+      `SELECT a.id, a.name, a.email, a.is_simulated
+       FROM group_memberships gm
+       JOIN accounts a ON a.id = gm.account_id
+       WHERE gm.group_id = ?
+         AND gm.exercise_consented_at IS NOT NULL
+         AND a.id != ?
+       ORDER BY a.is_simulated ASC, gm.joined_at ASC`,
+    )
+      .bind(groupId, auth.account.id)
+      .all<TargetAccount>();
+
+    const eligibleMap = new Map(eligibleRes.results.map((r) => [r.id, r]));
+
+    const requestedIds =
+      body?.recipientIds && body.recipientIds.length > 0
+        ? body.recipientIds
+        : body?.targetIds && body.targetIds.length > 0
+          ? body.targetIds
+          : null;
+
+    if (requestedIds) {
+      for (const reqId of requestedIds) {
+        const target = eligibleMap.get(reqId);
+        if (!target) {
+          return c.json(
+            {
+              error: `Recipient ${reqId} is not a consenting group member`,
+            },
+            400,
+          );
+        }
+        targets.push(target);
+      }
+    } else {
+      targets = eligibleRes.results;
+    }
+
+    if (targets.length === 0) {
+      return c.json(
+        { error: "No consenting targets available in this group" },
+        400,
+      );
+    }
+  }
+
+  const now = nowMs();
+  const exerciseId = generateId();
+
+  await c.env.DB.prepare(
+    `INSERT INTO exercises (id, group_id, launcher_id, scenario, channels, is_test_run, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  )
+    .bind(
+      exerciseId,
+      groupId,
+      auth.account.id,
+      scenario,
+      channelsString,
+      isTestRun ? 1 : 0,
+      now,
+    )
+    .run();
+
+  const latestInterview = await c.env.DB.prepare(
+    "SELECT context_json FROM interviews WHERE account_id = ? AND group_id = ? ORDER BY created_at DESC LIMIT 1",
+  )
+    .bind(auth.account.id, groupId)
+    .first<{ context_json: string }>();
+  const interviewCtx = latestInterview
+    ? safeJsonParse<InterviewContext | null>(latestInterview.context_json, null)
+    : null;
+  const threatContext = interviewCtx?.threat_context || "university data leak";
+
+  let simIndex = 0;
+  let callCreatedCount = 0;
+  const recipientSummaries: Array<{
+    messageId: string;
+    recipientId: string;
+    name: string;
+    isSimulated: boolean;
+    token: string;
+    reportCode: string;
+    deliveryStatus: string;
+    callStatus: string | null;
+  }> = [];
+
+  for (const target of targets) {
+    const messageId = generateId();
+    const token = generateToken(18);
+    const reportCode = generateReportCode();
+
+    const builtEmail = buildExerciseEmail({
+      fromName: c.env.EMAIL_FROM_NAME,
+      fromAddress: c.env.EMAIL_FROM_ADDRESS,
+      appBaseUrl: c.env.APP_BASE_URL,
+      token,
+      reportCode,
+      scenario,
+    });
+
+    let deliveryStatus: string;
+    let simulatedOutcome: ExerciseOutcome | null = null;
+    let simulatedOutcomeAt: number | null = null;
+
+    if (target.is_simulated === 1) {
+      deliveryStatus = "simulated";
+      if (simIndex === 0) {
+        simulatedOutcome = "clicked";
+        simulatedOutcomeAt = now + SIMULATED_MAYA_DELAY_MS;
+      } else if (simIndex === 1) {
+        simulatedOutcome = "reported";
+        simulatedOutcomeAt = now + SIMULATED_LEO_DELAY_MS;
+      }
+      simIndex += 1;
+    } else {
+      const sendResult = await sendExerciseEmail(c.env, {
+        to: target.email,
+        email: builtEmail,
+      });
+      deliveryStatus = sendResult.status;
+    }
+
+    await c.env.DB.prepare(
+      `INSERT INTO exercise_messages (
+         id, exercise_id, recipient_id, token, report_code,
+         from_name, from_address, subject, body_json, red_flags_json,
+         delivery_status, outcome, revealed_at, reported_at,
+         simulated_outcome, simulated_outcome_at, found_flags_json
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, NULL, ?, ?, '[]')`,
+    )
+      .bind(
+        messageId,
+        exerciseId,
+        target.id,
+        token,
+        reportCode,
+        builtEmail.fromName,
+        builtEmail.fromAddress,
+        builtEmail.subject,
+        JSON.stringify(builtEmail.body),
+        JSON.stringify(builtEmail.redFlags),
+        deliveryStatus,
+        simulatedOutcome,
+        simulatedOutcomeAt,
+      )
+      .run();
+
+    let callStatus: string | null = null;
+
+    if (wantsCall && target.is_simulated === 0) {
+      const callId = generateId();
+      const cloneVoiceId =
+        voiceClone && voiceClone.status === "ready" && voiceClone.voice_id
+          ? voiceClone.voice_id
+          : undefined;
+      const effectiveVoiceId = cloneVoiceId ?? DEFAULT_STOCK_VOICE_ID;
+      const targetFirstName = firstNameOf(target.name);
+      const callHash = await sha256Hex(
+        `${effectiveVoiceId}|${auth.account.name}|${targetFirstName}|${membership.name}|${scenario}|${threatContext}`,
+      );
+      const callCacheKey = `call-tts-cache/${effectiveVoiceId}/${callHash}.mp3`;
+      const cachedCall = await getMedia(c.env.MEDIA_KV, callCacheKey);
+
+      let script: string;
+      let audioR2Key: string | null = null;
+
+      if (cachedCall && cachedCall.metadata?.script) {
+        script = cachedCall.metadata.script;
+        audioR2Key = callCacheKey;
+        callStatus = "pending";
+      } else {
+        script = await generateCallScript(
+          {
+            apiKey: c.env.LLM_API_KEY,
+            apiUrl: c.env.LLM_API_URL,
+            model: c.env.LLM_MODEL,
+          },
+          {
+            launcherName: auth.account.name,
+            targetFirstName,
+            groupName: membership.name,
+            threatContext,
+          },
+        );
+
+        if (c.env.ELEVENLABS_API_KEY?.trim()) {
+          const tts = await synthesizeSpeech(
+            c.env.ELEVENLABS_API_KEY,
+            cloneVoiceId,
+            script,
+          );
+          if (tts.ok) {
+            audioR2Key = callCacheKey;
+            await putMedia(c.env.MEDIA_KV, callCacheKey, tts.audio, tts.contentType, {
+              script,
+            });
+            callStatus = "pending";
+          } else {
+            // Keep call deliverable with captions even if TTS quota/API errors
+            callStatus = "pending";
+          }
+        } else {
+          callStatus = "pending";
+        }
+      }
+
+      await c.env.DB.prepare(
+        `INSERT INTO calls (
+           id, exercise_id, recipient_id, caller_name, script, audio_r2_key, status, created_at, answered_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+      )
+        .bind(
+          callId,
+          exerciseId,
+          target.id,
+          auth.account.name,
+          script,
+          audioR2Key,
+          callStatus,
+          now,
+        )
+        .run();
+
+      callCreatedCount += 1;
+    }
+
+    recipientSummaries.push({
+      messageId,
+      recipientId: target.id,
+      name: target.name,
+      isSimulated: target.is_simulated === 1,
+      token,
+      reportCode,
+      deliveryStatus,
+      callStatus,
+    });
+  }
+
+  const firstDelivery = recipientSummaries[0]?.deliveryStatus ?? "sent";
+  return c.json(
+    {
+      ok: true,
+      exerciseId,
+      isTestRun,
+      deliveryStatus: firstDelivery,
+      recipientCount: recipientSummaries.length,
+      testToken: isTestRun ? (recipientSummaries[0]?.token ?? null) : null,
+      exercise: {
+        id: exerciseId,
+        groupId,
+        scenario,
+        channels: channelsString,
+        isTestRun,
+        createdAt: now,
+      },
+      callCreatedCount,
+      recipients: recipientSummaries,
+    },
+    201,
+  );
+});
+
+app.get("/api/results/:exerciseId/live", async (c) => {
+  const auth = await requireAuth(c);
+  if (!auth) {
+    return c.json({ error: "Authentication required" }, 401);
+  }
+
+  const exerciseId = c.req.param("exerciseId").trim();
+  const exercise = await c.env.DB.prepare(
+    "SELECT id, group_id, launcher_id, scenario, channels, is_test_run, created_at FROM exercises WHERE id = ?",
+  )
+    .bind(exerciseId)
+    .first<ExerciseRow>();
+
+  if (!exercise) {
+    return c.json({ error: "Exercise not found" }, 404);
+  }
+  if (exercise.launcher_id !== auth.account.id) {
+    return c.json({ error: "Only the launcher can view live pending results" }, 403);
+  }
+
+  await materializeSimulatedOutcomes(c.env.DB, undefined, exerciseId);
+
+  const rows = await c.env.DB.prepare(
+    `SELECT em.id, em.recipient_id, a.name, a.is_simulated, em.outcome,
+            em.delivery_status, em.revealed_at, em.reported_at,
+            c.status AS call_status
+     FROM exercise_messages em
+     JOIN accounts a ON a.id = em.recipient_id
+     LEFT JOIN calls c ON c.exercise_id = em.exercise_id AND c.recipient_id = em.recipient_id
+     WHERE em.exercise_id = ?
+     ORDER BY a.is_simulated ASC, a.name ASC`,
+  )
+    .bind(exerciseId)
+    .all<{
+      id: string;
+      recipient_id: string;
+      name: string;
+      is_simulated: number;
+      outcome: ExerciseOutcome;
+      delivery_status: string;
+      revealed_at: number | null;
+      reported_at: number | null;
+      call_status: string | null;
+    }>();
+
+  const totalCount = rows.results.length;
+  let fellCount = 0;
+  let spottedCount = 0;
+  let pendingCount = 0;
+
+  const groupRow = await c.env.DB.prepare("SELECT name FROM groups WHERE id = ?")
+    .bind(exercise.group_id)
+    .first<{ name: string }>();
+
+  const recipients = rows.results.map((r) => {
+    if (r.outcome === "clicked") fellCount += 1;
+    else if (r.outcome === "reported") spottedCount += 1;
+    else pendingCount += 1;
+
+    const statusText =
+      r.outcome === "clicked"
+        ? "took the bait"
+        : r.outcome === "reported"
+          ? "spotted it"
+          : "waiting...";
+
+    return {
+      messageId: r.id,
+      accountId: r.recipient_id,
+      recipientId: r.recipient_id,
+      name: r.name,
+      firstName: firstNameOf(r.name),
+      isSimulated: r.is_simulated === 1,
+      outcome: r.outcome,
+      statusText,
+      deliveryStatus: r.delivery_status,
+      callStatus: r.call_status,
+      revealedAt: r.revealed_at,
+      reportedAt: r.reported_at,
+    };
+  });
+
+  return c.json({
+    exerciseId,
+    groupName: groupRow?.name ?? "Uni crew",
+    scenario: exercise.scenario,
+    totalCount,
+    hookedCount: fellCount,
+    fellCount,
+    spottedCount,
+    pendingCount,
+    allFinal: pendingCount === 0,
+    headline: `${fellCount} of ${totalCount} friends fell for it`,
+    recipients,
+  });
+});
+
+// ============================================================================
+// In-App Incoming Call Polling & Audio
+// ============================================================================
+
+app.get("/api/calls/pending", async (c) => {
+  const auth = await requireAuth(c);
+  if (!auth) {
+    return c.json({ error: "Authentication required" }, 401);
+  }
+
+  const now = nowMs();
+  const cutoff = now - CALL_EXPIRY_MS;
+
+  await c.env.DB.prepare(
+    `UPDATE calls SET status = 'missed'
+     WHERE recipient_id = ? AND status = 'pending' AND created_at < ?`,
+  )
+    .bind(auth.account.id, cutoff)
+    .run();
+
+  const call = await c.env.DB.prepare(
+    `SELECT id, exercise_id, recipient_id, caller_name, script, audio_r2_key, status, created_at, answered_at
+     FROM calls
+     WHERE recipient_id = ? AND status = 'pending' AND created_at >= ?
+     ORDER BY created_at DESC
+     LIMIT 1`,
+  )
+    .bind(auth.account.id, cutoff)
+    .first<CallRow>();
+
+  if (!call) {
+    return c.json({ call: null });
+  }
+
+  const callGroup = await c.env.DB.prepare(
+    `SELECT g.name FROM exercises e JOIN groups g ON g.id = e.group_id WHERE e.id = ?`,
+  )
+    .bind(call.exercise_id)
+    .first<{ name: string }>();
+
+  return c.json({
+    call: {
+      id: call.id,
+      exerciseId: call.exercise_id,
+      callerName: call.caller_name,
+      callerInitial: call.caller_name.trim().slice(0, 1).toUpperCase() || "F",
+      groupName: callGroup?.name ?? "Uni crew",
+      script: call.script,
+      hasAudio: Boolean(call.audio_r2_key),
+      audioUrl: call.audio_r2_key ? `/api/calls/${call.id}/audio` : null,
+      status: call.status,
+      createdAt: call.created_at,
+      expiresAt: call.created_at + CALL_EXPIRY_MS,
+    },
+  });
+});
+
+app.post("/api/calls/:id/answer", async (c) => {
+  const auth = await requireAuth(c);
+  if (!auth) {
+    return c.json({ error: "Authentication required" }, 401);
+  }
+
+  const callId = c.req.param("id").trim();
+  const call = await c.env.DB.prepare(
+    "SELECT id, exercise_id, recipient_id, caller_name, script, audio_r2_key, status, created_at, answered_at FROM calls WHERE id = ?",
+  )
+    .bind(callId)
+    .first<CallRow>();
+
+  if (!call) {
+    return c.json({ error: "Call not found" }, 404);
+  }
+  if (call.recipient_id !== auth.account.id) {
+    return c.json({ error: "Forbidden" }, 403);
+  }
+
+  const now = nowMs();
+  if (call.status === "pending" && call.created_at < now - CALL_EXPIRY_MS) {
+    await c.env.DB.prepare("UPDATE calls SET status = 'missed' WHERE id = ?")
+      .bind(call.id)
+      .run();
+    return c.json({ error: "Call has expired" }, 409);
+  }
+
+  await c.env.DB.prepare(
+    "UPDATE calls SET status = 'answered', answered_at = ? WHERE id = ?",
+  )
+    .bind(now, call.id)
+    .run();
+
+  return c.json({
+    ok: true,
+    id: call.id,
+    status: "answered",
+    call: {
+      id: call.id,
+      status: "answered",
+      answeredAt: now,
+      callerName: call.caller_name,
+      script: call.script,
+      hasAudio: Boolean(call.audio_r2_key),
+      audioUrl: call.audio_r2_key ? `/api/calls/${call.id}/audio` : null,
+    },
+  });
+});
+
+app.post("/api/calls/:id/decline", async (c) => {
+  const auth = await requireAuth(c);
+  if (!auth) {
+    return c.json({ error: "Authentication required" }, 401);
+  }
+
+  const callId = c.req.param("id").trim();
+  const call = await c.env.DB.prepare(
+    "SELECT id, recipient_id FROM calls WHERE id = ?",
+  )
+    .bind(callId)
+    .first<{ id: string; recipient_id: string }>();
+
+  if (!call) {
+    return c.json({ error: "Call not found" }, 404);
+  }
+  if (call.recipient_id !== auth.account.id) {
+    return c.json({ error: "Forbidden" }, 403);
+  }
+
+  const now = nowMs();
+  await c.env.DB.prepare(
+    "UPDATE calls SET status = 'declined', answered_at = ? WHERE id = ?",
+  )
+    .bind(now, call.id)
+    .run();
+
+  return c.json({
+    ok: true,
+    id: call.id,
+    status: "declined",
+    call: {
+      id: call.id,
+      status: "declined",
+    },
+  });
+});
+
+app.get("/api/calls/:id/audio", async (c) => {
+  const auth = await requireAuth(c);
+  if (!auth) {
+    return c.json({ error: "Authentication required" }, 401);
+  }
+
+  const callId = c.req.param("id").trim();
+  const call = await c.env.DB.prepare(
+    "SELECT id, recipient_id, audio_r2_key FROM calls WHERE id = ?",
+  )
+    .bind(callId)
+    .first<{ id: string; recipient_id: string; audio_r2_key: string | null }>();
+
+  if (!call) {
+    return c.json({ error: "Call not found" }, 404);
+  }
+  if (call.recipient_id !== auth.account.id) {
+    return c.json({ error: "Forbidden" }, 403);
+  }
+  if (!call.audio_r2_key) {
+    return c.json({ error: "No audio stored for this call" }, 404);
+  }
+
+  const obj = await getMedia(c.env.MEDIA_KV, call.audio_r2_key);
+  if (!obj) {
+    return c.json({ error: "Call audio missing from storage" }, 404);
+  }
+
+  return new Response(obj.data, {
+    status: 200,
+    headers: {
+      "Content-Type": obj.contentType || "audio/mpeg",
+      "Cache-Control": "private, max-age=300",
+    },
+  });
+});
+
+// ============================================================================
+// Public Token-Auth Exercise Reveal, Red-Flag Debrief, & Reports
+// ============================================================================
+
+app.get("/api/exercise/:token", async (c) => {
+  const token = c.req.param("token").trim();
+  const row = await c.env.DB.prepare(
+    `SELECT em.*, e.group_id, e.launcher_id, e.scenario, e.channels, e.is_test_run,
+            la.name AS launcher_name, ra.name AS recipient_name, g.name AS group_name
+     FROM exercise_messages em
+     JOIN exercises e ON e.id = em.exercise_id
+     JOIN accounts la ON la.id = e.launcher_id
+     JOIN accounts ra ON ra.id = em.recipient_id
+     JOIN groups g ON g.id = e.group_id
+     WHERE em.token = ?`,
+  )
+    .bind(token)
+    .first<
+      ExerciseMessageRow & {
+        group_id: string;
+        launcher_id: string;
+        scenario: string;
+        channels: string;
+        is_test_run: number;
+        launcher_name: string;
+        recipient_name: string;
+        group_name: string;
+      }
+    >();
+
+  if (!row) {
+    return c.json({ error: "Exercise not found" }, 404);
+  }
+
+  const email = safeJsonParse<EmailBodyStructure | null>(row.body_json, null);
+  const redFlags = safeJsonParse<RedFlagItem[]>(row.red_flags_json, []);
+  const foundFlags = safeJsonParse<string[]>(row.found_flags_json, []);
+  const debrief = getDebriefContent(row.launcher_name);
+
+  const channelsList = row.channels
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  return c.json({
+    token: row.token,
+    exerciseId: row.exercise_id,
+    groupName: row.group_name,
+    scenario: row.scenario,
+    channels: channelsList,
+    channelsRaw: row.channels,
+    isTestRun: row.is_test_run === 1,
+    launcherName: row.launcher_name,
+    recipientName: row.recipient_name,
+    outcome: row.outcome,
+    alreadyRevealed: row.outcome === "clicked",
+    revealedAt: row.revealed_at,
+    reportedAt: row.reported_at,
+    email,
+    redFlags,
+    foundFlags,
+    foundFlagIds: foundFlags,
+    foundCount: foundFlags.length,
+    totalFlags: redFlags.length,
+    whyItWorked: debrief.cards,
+    nextTimeQuestion: debrief.question,
+    wrapUpMessage: `+1 point for ${row.launcher_name}. Next lesson unlocked: Calls from friends.`,
+    debrief,
+  });
+});
+
+app.post("/api/exercise/:token/reveal", async (c) => {
+  const token = c.req.param("token").trim();
+  const row = await c.env.DB.prepare(
+    `SELECT em.id, em.outcome, em.revealed_at, em.reported_at,
+            e.is_test_run, e.channels, la.name AS launcher_name
+     FROM exercise_messages em
+     JOIN exercises e ON e.id = em.exercise_id
+     JOIN accounts la ON la.id = e.launcher_id
+     WHERE em.token = ?`,
+  )
+    .bind(token)
+    .first<{
+      id: string;
+      outcome: ExerciseOutcome;
+      revealed_at: number | null;
+      reported_at: number | null;
+      is_test_run: number;
+      channels: string;
+      launcher_name: string;
+    }>();
+
+  if (!row) {
+    return c.json({ error: "Exercise not found" }, 404);
+  }
+
+  const now = nowMs();
+  let finalOutcome: ExerciseOutcome = row.outcome;
+  let revealedAt = row.revealed_at;
+  let launcherPointAwarded = false;
+
+  if (row.outcome === "pending") {
+    finalOutcome = "clicked";
+    revealedAt = now;
+    launcherPointAwarded = row.is_test_run === 0;
+    await c.env.DB.prepare(
+      "UPDATE exercise_messages SET outcome = 'clicked', revealed_at = ? WHERE id = ?",
+    )
+      .bind(now, row.id)
+      .run();
+  }
+
+  return c.json({
+    ok: true,
+    outcome: finalOutcome,
+    revealedAt,
+    launcherPointAwarded,
+    launcherName: row.launcher_name,
+    headline: "You got phished!",
+    subtitle: row.channels.includes("call")
+      ? `${row.launcher_name} got you, with an email and a call in ${row.launcher_name}'s voice.`
+      : `${row.launcher_name} got you. No worries, that's what we're here for.`,
+    unlockedLessonSlug: "calls-from-friends",
+    nextLessonUnlocked: "Calls from friends",
+  });
+});
+
+app.post("/api/exercise/:token/flag", async (c) => {
+  const token = c.req.param("token").trim();
+  const body = await c.req
+    .json<{ region?: string; regionId?: string }>()
+    .catch(() => null);
+  const region = (body?.regionId ?? body?.region ?? "").trim();
+  if (!region) {
+    return c.json({ error: "region is required" }, 400);
+  }
+
+  const row = await c.env.DB.prepare(
+    "SELECT id, body_json, red_flags_json, found_flags_json FROM exercise_messages WHERE token = ?",
+  )
+    .bind(token)
+    .first<{
+      id: string;
+      body_json: string;
+      red_flags_json: string;
+      found_flags_json: string;
+    }>();
+
+  if (!row) {
+    return c.json({ error: "Exercise not found" }, 404);
+  }
+
+  const emailBody = safeJsonParse<EmailBodyStructure | null>(row.body_json, null);
+  const redFlags = safeJsonParse<RedFlagItem[]>(row.red_flags_json, []);
+  const foundFlags = safeJsonParse<string[]>(row.found_flags_json, []);
+
+  const matchedFlag = redFlags.find((f) => f.region === region);
+  if (matchedFlag) {
+    if (!foundFlags.includes(region)) {
+      foundFlags.push(region);
+      await c.env.DB.prepare(
+        "UPDATE exercise_messages SET found_flags_json = ? WHERE id = ?",
+      )
+        .bind(JSON.stringify(foundFlags), row.id)
+        .run();
+    }
+    return c.json({
+      ok: true,
+      isRedFlag: true,
+      region,
+      regionId: region,
+      reason: matchedFlag.reason,
+      foundFlags,
+      foundFlagIds: foundFlags,
+      foundCount: foundFlags.length,
+      totalFlags: redFlags.length,
+      canAdvance: foundFlags.length >= Math.min(2, redFlags.length),
+    });
+  }
+
+  const validNormalRegion = emailBody?.regions?.some((r) => r.id === region);
+  if (!validNormalRegion) {
+    return c.json({ error: `Unknown email region: ${region}` }, 400);
+  }
+
+  return c.json({
+    ok: true,
+    isRedFlag: false,
+    region,
+    regionId: region,
+    reason: "That one is normal. Keep looking.",
+    foundFlags,
+    foundFlagIds: foundFlags,
+    foundCount: foundFlags.length,
+    totalFlags: redFlags.length,
+    canAdvance: foundFlags.length >= Math.min(2, redFlags.length),
+  });
+});
+
+app.post("/api/reports", async (c) => {
+  const auth = await requireAuth(c);
+  if (!auth) {
+    return c.json({ error: "Authentication required" }, 401);
+  }
+
+  const body = await c.req
+    .json<{ reportCode?: string; code?: string }>()
+    .catch(() => null);
+  const reportCode = (body?.reportCode ?? body?.code ?? "").trim().toUpperCase();
+  if (!reportCode) {
+    return c.json({ error: "reportCode is required" }, 400);
+  }
+
+  const row = await c.env.DB.prepare(
+    `SELECT em.id, em.outcome, em.revealed_at, em.reported_at, e.is_test_run
+     FROM exercise_messages em
+     JOIN exercises e ON e.id = em.exercise_id
+     WHERE UPPER(em.report_code) = ? AND em.recipient_id = ?`,
+  )
+    .bind(reportCode, auth.account.id)
+    .first<{
+      id: string;
+      outcome: ExerciseOutcome;
+      revealed_at: number | null;
+      reported_at: number | null;
+      is_test_run: number;
+    }>();
+
+  if (!row) {
+    return c.json({ error: "No exercise found for that report code" }, 404);
+  }
+
+  if (row.outcome === "clicked") {
+    return c.json({
+      ok: true,
+      status: "clicked",
+      outcome: "clicked",
+      pointsAwarded: 0,
+      spottingPointAwarded: false,
+      message: "You already opened this exercise before reporting it.",
+    });
+  }
+
+  if (row.outcome === "reported") {
+    return c.json({
+      ok: true,
+      status: "reported",
+      outcome: "reported",
+      pointsAwarded: 0,
+      spottingPointAwarded: false,
+      message: "This exercise was already reported.",
+    });
+  }
+
+  const now = nowMs();
+  await c.env.DB.prepare(
+    "UPDATE exercise_messages SET outcome = 'reported', reported_at = ? WHERE id = ?",
+  )
+    .bind(now, row.id)
+    .run();
+
+  const awarded = row.is_test_run === 0;
+  return c.json({
+    ok: true,
+    status: "reported",
+    outcome: "reported",
+    reportedAt: now,
+    pointsAwarded: awarded ? 1 : 0,
+    spottingPointAwarded: awarded,
+    message: awarded
+      ? "Nice catch! +1 spotting point."
+      : "Test exercise reported (test runs do not award points).",
+  });
+});
+
+// ============================================================================
+// Demo Reset (Operator)
+// ============================================================================
+
+app.post("/api/demo/reset", async (c) => {
+  if (c.env.DEMO_MODE !== "1") {
+    return c.json({ error: "Demo reset is disabled" }, 403);
+  }
+  const secret = c.req.header("X-Demo-Reset-Secret") ?? "";
+  if (!c.env.DEMO_RESET_SECRET || secret !== c.env.DEMO_RESET_SECRET) {
+    return c.json({ error: "Invalid demo reset secret" }, 403);
+  }
+
+  const report = await resetDemoState(
+    c.env.DB,
+    c.env.MEDIA_KV,
+    c.env.ELEVENLABS_API_KEY,
+  );
+  return c.json({
+    ok: true,
+    message: "Demo reset complete.",
+    groupCode: report.inviteCode,
+    ...report,
+  });
+});
+
+export default app;
