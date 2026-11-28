@@ -30,7 +30,7 @@ Exercise delivery uses SMTP with TLS. Set these environment variables before sta
 
 Without `SMTP_HOST` and `SMTP_FROM_ADDRESS`, recipient delivery is recorded as failed and shown to the launcher. A failed delivery does not stop other recipients from receiving their messages.
 
-After configuring SMTP, verify delivery to an address you choose:
+After configuring SMTP, use **Send a test to me** on the attack screen to send the real exercise email to your own account and try its reveal link and reporting code. Test runs award no points. To check SMTP alone, send a delivery check to an address you choose:
 
 ```sh
 python3 -m hackyourmates.check_email --to you@example.com

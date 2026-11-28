@@ -10,6 +10,7 @@ from .content_generation import (
     PreparedExerciseContentGenerator,
 )
 from .email_delivery import EmailDeliveryNotConfigured, ExerciseEmail
+from .lessons import CHAPTERS, LESSONS
 from .errors import AuthorizationError, ConsentRequired, InvalidInput, NotFound
 
 
@@ -72,14 +73,42 @@ class GroupDetails:
 
 
 @dataclass(frozen=True)
+class Question:
+    kind: str
+    prompt: str
+    scene: tuple | None
+    options: tuple[str, ...]
+    answers: tuple[int, ...]
+
+
+@dataclass(frozen=True)
 class Lesson:
     slug: str
     title: str
     content: tuple[str, ...]
-    question: str
-    answers: tuple[str, ...]
-    correct_answer: int
+    questions: tuple[Question, ...]
     completed: bool
+    icon: str = "book"
+    level: str = "Beginner"
+    chapter_slug: str = ""
+    is_review: bool = False
+
+
+@dataclass(frozen=True)
+class Chapter:
+    slug: str
+    number: int
+    title: str
+    blurb: str
+    level: str
+    lessons: tuple[Lesson, ...]
+
+
+@dataclass(frozen=True)
+class QuestionResult:
+    correct: bool
+    selected: tuple[int, ...]
+    explanation: str
 
 
 @dataclass(frozen=True)
@@ -87,6 +116,9 @@ class LessonAnswer:
     correct: bool
     completed: bool
     feedback: str
+    results: tuple[QuestionResult, ...] = ()
+    score: int = 0
+    total: int = 0
 
 
 @dataclass(frozen=True)
@@ -108,6 +140,7 @@ class Exercise:
     status: str
     personalization_source: str
     recipients: tuple[ExerciseRecipient, ...]
+    is_test: bool = False
 
 
 @dataclass(frozen=True)
@@ -143,6 +176,19 @@ class GroupResults:
 
 
 @dataclass(frozen=True)
+class AttackLogEntry:
+    exercise_id: int
+    launcher_id: int
+    launcher_name: str
+    recipient_id: int
+    recipient_name: str
+    delivery_status: str
+    outcome: str
+    happened_at: str
+    is_test: bool
+
+
+@dataclass(frozen=True)
 class ResultRecipient:
     account_id: int
     name: str
@@ -153,27 +199,14 @@ class ResultRecipient:
 @dataclass(frozen=True)
 class ExerciseDetails:
     id: int
+    group_id: int
     scenario_title: str
     launcher_name: str
     recipients: tuple[ResultRecipient, ...]
 
 
-UNIVERSITY_LESSON = {
-    "slug": "university-link",
-    "title": "Check an urgent university message",
-    "content": (
-        "Scammers often borrow a university's name and create urgency around a grant, tuition credit, or account notice.",
-        "A familiar logo does not prove who sent a message. Check the sender address and the destination of a link before opening it.",
-        "When a message asks you to act quickly, go to the university website using a saved address or contact the office through a number you already trust.",
-    ),
-    "question": "A message promises a tuition credit and says you must act today. What is the safest next step?",
-    "answers": (
-        "Open the link in the message because it uses the university logo.",
-        "Visit the official university site yourself or contact its office using known details.",
-        "Reply with your student password to confirm your account.",
-    ),
-    "correct_answer": 1,
-}
+LESSONS_BY_SLUG = {lesson["slug"]: lesson for lesson in LESSONS}
+UNIVERSITY_LESSON = LESSONS[0]
 
 UNIVERSITY_SCENARIO = {
     "slug": "university-tuition-credit",
@@ -245,6 +278,15 @@ class HackYourMates:
             if "UNIQUE constraint failed: accounts.email" in str(error):
                 raise InvalidInput("An account with that email address already exists.") from error
             raise
+
+    def account(self, account_id):
+        with self.database.connection() as connection:
+            row = connection.execute(
+                "SELECT id, display_name, email FROM accounts WHERE id = ?", (account_id,)
+            ).fetchone()
+        if row is None:
+            raise NotFound("Account not found.")
+        return Account(row["id"], row["display_name"], row["email"])
 
     def authenticate(self, email, password):
         with self.database.connection() as connection:
@@ -364,7 +406,7 @@ class HackYourMates:
             ).fetchall()
         return tuple(row["id"] for row in rows)
 
-    def learning_path(self, account_id):
+    def learning_chapters(self, account_id):
         with self.database.connection() as connection:
             account = connection.execute("SELECT id FROM accounts WHERE id = ?", (account_id,)).fetchone()
             if account is None:
@@ -374,30 +416,56 @@ class HackYourMates:
                 (account_id,),
             ).fetchall()
         completed = {row["lesson_slug"] for row in rows}
-        lesson = UNIVERSITY_LESSON
-        return (
-            Lesson(
-                lesson["slug"], lesson["title"], lesson["content"], lesson["question"],
-                lesson["answers"], lesson["correct_answer"], lesson["slug"] in completed,
-            ),
-        )
+        chapters = []
+        for chapter in CHAPTERS:
+            lessons = tuple(
+                Lesson(
+                    lesson["slug"], lesson["title"], lesson["content"],
+                    tuple(
+                        Question(q["kind"], q["prompt"], q["scene"], q["options"], q["answers"])
+                        for q in lesson["questions"]
+                    ),
+                    lesson["slug"] in completed, lesson["icon"], chapter["level"], chapter["slug"],
+                    lesson["slug"].endswith("-review") and lesson["title"] == "Chapter review",
+                )
+                for lesson in chapter["lessons"]
+            )
+            chapters.append(
+                Chapter(chapter["slug"], chapter["number"], chapter["title"], chapter["blurb"], chapter["level"], lessons)
+            )
+        return tuple(chapters)
 
-    def answer_lesson(self, account_id, lesson_slug, answer_index):
-        if lesson_slug != UNIVERSITY_LESSON["slug"]:
+    def learning_path(self, account_id):
+        return tuple(lesson for chapter in self.learning_chapters(account_id) for lesson in chapter.lessons)
+
+    def answer_lesson(self, account_id, lesson_slug, answers):
+        """Grade every question of a lesson. `answers` maps question index to the selected option indexes."""
+        lesson = LESSONS_BY_SLUG.get(lesson_slug)
+        if lesson is None:
             raise NotFound("Lesson not found.")
-        try:
-            selected_answer = int(answer_index)
-        except (TypeError, ValueError) as error:
-            raise InvalidInput("Choose one of the lesson answers.") from error
-        if not 0 <= selected_answer < len(UNIVERSITY_LESSON["answers"]):
-            raise InvalidInput("Choose one of the lesson answers.")
+        questions = lesson["questions"]
+        results = []
+        for index, question in enumerate(questions):
+            raw = (answers or {}).get(index, ())
+            if isinstance(raw, (str, int)):
+                raw = (raw,)
+            try:
+                selected = tuple(sorted({int(value) for value in raw}))
+            except (TypeError, ValueError) as error:
+                raise InvalidInput("Choose one of the lesson answers.") from error
+            if not selected or any(not 0 <= value < len(question["options"]) for value in selected):
+                raise InvalidInput("Answer every question before checking.")
+            correct = selected == tuple(sorted(question["answers"]))
+            prefix = "Correct. " if correct else "Not quite. "
+            results.append(QuestionResult(correct, selected, prefix + question["explanation"]))
+        score = sum(1 for result in results if result.correct)
+        all_correct = score == len(results)
         now = _timestamp(self.clock())
-        correct = selected_answer == UNIVERSITY_LESSON["correct_answer"]
         with self.database.connection() as connection:
             account = connection.execute("SELECT id FROM accounts WHERE id = ?", (account_id,)).fetchone()
             if account is None:
                 raise NotFound("Account not found.")
-            if correct:
+            if all_correct:
                 connection.execute(
                     "INSERT OR IGNORE INTO lesson_completions(account_id, lesson_slug, completed_at) VALUES (?, ?, ?)",
                     (account_id, lesson_slug, now),
@@ -407,11 +475,11 @@ class HackYourMates:
                 (account_id, lesson_slug),
             ).fetchone() is not None
         feedback = (
-            "Correct. Open the university website yourself or use contact details you already trust."
-            if correct
-            else "That action trusts the message. Verify urgent requests through the university's official site or a known contact. Try again."
+            f"{score} of {len(results)} correct. Lesson complete."
+            if all_correct
+            else f"{score} of {len(results)} correct. Fix the marked questions and check again."
         )
-        return LessonAnswer(correct, completed, feedback)
+        return LessonAnswer(all_correct, completed, feedback, tuple(results), score, len(results))
 
     def launch_exercise(
         self,
@@ -462,12 +530,40 @@ class HackYourMates:
         if any(row["consented_at"] is None for row in selected):
             raise ConsentRequired("Only group members who agreed to receive exercises can be selected.")
 
+        exercise_id = self._create_exercise(
+            group, group_id, launcher_id, recipient_ids, scheduled_text, initial_status, initial_delivery_status, now_text
+        )
+        if scheduled_for is None:
+            self._deliver_exercise(exercise_id)
+        return self._exercise_snapshot(exercise_id)
+
+    def send_test_exercise(self, account_id, group_id):
+        """Send the group's exercise email to the account's own address. Test sends never award points."""
+        now_text = _timestamp(self.clock())
+        with self.database.connection() as connection:
+            group = connection.execute(
+                "SELECT g.name, g.description FROM groups g JOIN memberships m ON m.group_id = g.id "
+                "WHERE g.id = ? AND m.account_id = ?",
+                (group_id, account_id),
+            ).fetchone()
+        if group is None:
+            raise NotFound("Group not found.")
+        exercise_id = self._create_exercise(
+            group, group_id, account_id, [account_id], now_text, "sending", "pending", now_text, is_test=True
+        )
+        self._deliver_exercise(exercise_id)
+        return self._exercise_snapshot(exercise_id)
+
+    def _create_exercise(
+        self, group, group_id, launcher_id, recipient_ids, scheduled_text, initial_status, initial_delivery_status,
+        now_text, is_test=False,
+    ):
         content = self._group_email_content(group["name"], group["description"])
         with self.database.connection() as connection:
             cursor = connection.execute(
-                "INSERT INTO exercises(group_id, launcher_id, scenario_slug, scheduled_for, status, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                (group_id, launcher_id, UNIVERSITY_SCENARIO["slug"], scheduled_text, initial_status, now_text),
+                "INSERT INTO exercises(group_id, launcher_id, scenario_slug, scheduled_for, status, created_at, is_test) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (group_id, launcher_id, UNIVERSITY_SCENARIO["slug"], scheduled_text, initial_status, now_text, int(is_test)),
             )
             exercise_id = cursor.lastrowid
             connection.execute(
@@ -481,10 +577,7 @@ class HackYourMates:
                     "VALUES (?, ?, ?, ?, ?)",
                     (exercise_id, recipient_id, secrets.token_hex(5).upper(), secrets.token_urlsafe(32), initial_delivery_status),
                 )
-
-        if scheduled_for is None:
-            self._deliver_exercise(exercise_id)
-        return self._exercise_snapshot(exercise_id)
+        return exercise_id
 
     def process_due_exercises(self):
         now_text = _timestamp(self.clock())
@@ -565,7 +658,7 @@ class HackYourMates:
     def _exercise_snapshot(self, exercise_id):
         with self.database.connection() as connection:
             exercise = connection.execute(
-                "SELECT e.id, e.group_id, e.scheduled_for, e.status, "
+                "SELECT e.id, e.group_id, e.scheduled_for, e.status, e.is_test, "
                 "COALESCE(m.personalization_source, 'template') AS personalization_source "
                 "FROM exercises e LEFT JOIN exercise_messages m ON m.exercise_id = e.id WHERE e.id = ?",
                 (exercise_id,),
@@ -588,6 +681,7 @@ class HackYourMates:
         return Exercise(
             exercise["id"], exercise["group_id"], UNIVERSITY_SCENARIO["title"],
             exercise["scheduled_for"], exercise["status"], exercise["personalization_source"], recipients,
+            bool(exercise["is_test"]),
         )
 
     def report_exercise(self, account_id, reporting_code):
@@ -597,18 +691,19 @@ class HackYourMates:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
                 "SELECT r.id, r.account_id, r.delivery_status, r.reported_at, r.clicked_at, r.outcome, "
-                "e.id AS exercise_id, e.group_id FROM exercise_recipients r "
+                "e.id AS exercise_id, e.group_id, e.is_test FROM exercise_recipients r "
                 "JOIN exercises e ON e.id = r.exercise_id WHERE r.report_code = ?",
                 (code,),
             ).fetchone()
             if row is None or row["account_id"] != account_id or row["delivery_status"] != "sent":
                 raise AuthorizationError("That reporting code is not valid for your account.")
             first_report = row["reported_at"] is None
-            award_spotting_point = first_report and row["outcome"] == "pending" and row["clicked_at"] is None
+            spotted_first = first_report and row["outcome"] == "pending" and row["clicked_at"] is None
+            award_spotting_point = spotted_first and not row["is_test"]
             if first_report:
                 connection.execute(
                     "UPDATE exercise_recipients SET reported_at = ?, outcome = ? WHERE id = ?",
-                    (now_text, "reported" if award_spotting_point else row["outcome"], row["id"]),
+                    (now_text, "reported" if spotted_first else row["outcome"], row["id"]),
                 )
             point_awarded = False
             if award_spotting_point:
@@ -635,7 +730,7 @@ class HackYourMates:
                 connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
                 "SELECT r.id, r.delivery_status, r.reported_at, r.clicked_at, r.outcome, "
-                "e.id AS exercise_id, e.group_id, e.launcher_id, launcher.display_name AS launcher_name "
+                "e.id AS exercise_id, e.group_id, e.launcher_id, e.is_test, launcher.display_name AS launcher_name "
                 "FROM exercise_recipients r JOIN exercises e ON e.id = r.exercise_id "
                 "JOIN accounts launcher ON launcher.id = e.launcher_id WHERE r.reveal_token = ?",
                 (token,),
@@ -647,6 +742,7 @@ class HackYourMates:
                 and row["clicked_at"] is None
                 and row["reported_at"] is None
                 and row["outcome"] == "pending"
+                and not row["is_test"]
             )
             if record_click and row["clicked_at"] is None:
                 connection.execute(
@@ -701,6 +797,39 @@ class HackYourMates:
         )
         return GroupResults(group["id"], group["name"], leaderboard)
 
+    def attack_log(self, account_id, group_id, limit=50):
+        """Who launched an exercise on whom in a group.
+
+        Every member sees resolved outcomes (reported or clicked). Pending, scheduled, and failed
+        deliveries, and test sends, are visible only to their launcher, so recipients are not spoiled.
+        """
+        with self.database.connection() as connection:
+            member = connection.execute(
+                "SELECT 1 FROM memberships WHERE group_id = ? AND account_id = ?",
+                (group_id, account_id),
+            ).fetchone()
+            if member is None:
+                raise NotFound("Group not found.")
+            rows = connection.execute(
+                "SELECT e.id AS exercise_id, e.launcher_id, launcher.display_name AS launcher_name, e.is_test, "
+                "r.account_id AS recipient_id, recipient.display_name AS recipient_name, r.delivery_status, r.outcome, "
+                "COALESCE(CASE WHEN r.outcome = 'reported' THEN r.reported_at ELSE r.clicked_at END, "
+                "r.delivered_at, e.scheduled_for) AS happened_at "
+                "FROM exercise_recipients r JOIN exercises e ON e.id = r.exercise_id "
+                "JOIN accounts launcher ON launcher.id = e.launcher_id "
+                "JOIN accounts recipient ON recipient.id = r.account_id "
+                "WHERE e.group_id = ? AND (e.launcher_id = ? OR (r.outcome != 'pending' AND e.is_test = 0)) "
+                "ORDER BY happened_at DESC, r.id DESC LIMIT ?",
+                (group_id, account_id, limit),
+            ).fetchall()
+        return tuple(
+            AttackLogEntry(
+                row["exercise_id"], row["launcher_id"], row["launcher_name"], row["recipient_id"],
+                row["recipient_name"], row["delivery_status"], row["outcome"], row["happened_at"], bool(row["is_test"]),
+            )
+            for row in rows
+        )
+
     def exercise_results(self, account_id, exercise_id):
         with self.database.connection() as connection:
             exercise = connection.execute(
@@ -734,4 +863,4 @@ class HackYourMates:
             ResultRecipient(row["account_id"], row["display_name"], row["delivery_status"], row["outcome"])
             for row in rows
         )
-        return ExerciseDetails(exercise["id"], UNIVERSITY_SCENARIO["title"], exercise["launcher_name"], recipients)
+        return ExerciseDetails(exercise["id"], exercise["group_id"], UNIVERSITY_SCENARIO["title"], exercise["launcher_name"], recipients)

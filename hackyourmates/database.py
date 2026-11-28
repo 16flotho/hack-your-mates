@@ -45,7 +45,8 @@ CREATE TABLE IF NOT EXISTS exercises (
     scenario_slug TEXT NOT NULL,
     scheduled_for TEXT NOT NULL,
     status TEXT NOT NULL CHECK (status IN ('scheduled', 'sending', 'sent', 'partial', 'failed')),
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    is_test INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS exercises_due ON exercises(status, scheduled_for);
@@ -108,6 +109,9 @@ class Database:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             with self.connection() as connection:
                 connection.executescript(SCHEMA)
+                exercise_columns = {row["name"] for row in connection.execute("PRAGMA table_info(exercises)")}
+                if "is_test" not in exercise_columns:
+                    connection.execute("ALTER TABLE exercises ADD COLUMN is_test INTEGER NOT NULL DEFAULT 0")
             self._initialized = True
 
     @contextmanager

@@ -27,3 +27,9 @@ A point awarded to a participant who reports an **Exercise** before confirming i
 
 **Launcher point**:
 A point awarded to an **Exercise** launcher when a recipient confirms its reveal without first reporting it.
+
+**Test run**:
+An **Exercise** a participant sends to their own email address to check delivery, the reveal link, and the reporting code. A test run awards no points and is visible only to its sender.
+
+**Attack log**:
+The list of who launched an **Exercise** on whom in a **Group**. Every member sees reported or revealed outcomes; pending outcomes and test runs are visible only to the launcher.
