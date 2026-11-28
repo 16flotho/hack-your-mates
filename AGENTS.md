@@ -163,14 +163,27 @@ pnpm --dir backend exec cf login
 # 2. Deploy Worker + bindings + secrets to https://fish.unexcellent.com (preferred: uses backend/cloudflare.config.ts)
 pnpm --dir backend exec cf deploy --secrets-file .dev.vars
 
-# 3. Query remote D1 database (note: `cf d1 query` does NOT take `--remote`)
-pnpm --dir backend exec cf d1 query 4bdcf02a-f7e1-4a5f-bd4d-9ff1c7ca93d2 "SELECT id, name, email FROM accounts;"
+# 3. Query remote D1 database (note: `cf d1 query` does NOT take `--remote`; SQL goes in `--sql`).
+#    If your login sees several Cloudflare accounts, set CLOUDFLARE_ACCOUNT_ID first.
+export CLOUDFLARE_ACCOUNT_ID=1b656205ab6ad6920588f2b70b067015
+pnpm --dir backend exec cf d1 query 4bdcf02a-f7e1-4a5f-bd4d-9ff1c7ca93d2 --sql "SELECT id, name, email FROM accounts;"
 
 # 4. Apply new D1 migrations remotely (if migrations/ is updated)
 pnpm --dir backend exec wrangler d1 migrations apply hackyourmates-db --remote
 
 # 5. Live Worker logs
 pnpm --dir backend exec wrangler tail hackyourmates-backend
+```
+
+### Seeding Demo Attack History
+`backend/scripts/seed-demo-history.mjs` fills the `Uni crew` group with five past attacks (12 days ago up to yesterday, newest one by Paul to all four friends) so the Practice tab's latest-attack graph, attack log, and ranking XP look lived-in. It only writes a D1 batch file, which you then apply; all rows use `seed-` ids and the batch replaces earlier seed rows. Re-run it after `POST /api/demo/reset` or before a demo to keep timestamps fresh.
+
+```sh
+node backend/scripts/seed-demo-history.mjs            # prints expected ranking + batch file path
+pnpm --dir backend exec cf d1 query 4bdcf02a-f7e1-4a5f-bd4d-9ff1c7ca93d2 --batch @"$TMPDIR/hym-seed-batch.json"
+
+node backend/scripts/seed-demo-history.mjs --remove   # batch that deletes only the seed rows
+pnpm --dir backend exec cf d1 query 4bdcf02a-f7e1-4a5f-bd4d-9ff1c7ca93d2 --batch @"$TMPDIR/hym-seed-remove.json"
 ```
 
 ### Cloudflare Operational Caveats
