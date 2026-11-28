@@ -78,19 +78,74 @@ const SLIDES = [
   },
   {
     html: () => `
-      <div class="split">
-        <div>
-          <div class="kicker"><span class="dot"></span>The problem</div>
-          <h2>Your data leaked.<br>Your friends' voices are <span class="hl-coral">next.</span></h2>
-          <p class="lede">Scammers already have names, emails and phone numbers. Generative AI adds the last missing piece: a voice you trust without thinking.</p>
+      <div class="problem-slide compact">
+        <div class="problem-head">
+          <h2>Our universities just leaked the bait.</h2>
         </div>
-        <div class="stack">
-          <div class="threat"><div class="icon-tile navy">${I.lock}</div><div><div class="when">Week 0</div><b>University data leak: every student's contact details online</b></div></div>
-          <div class="threat"><div class="icon-tile sun">${I.mail}</div><div><div class="when">Week 1</div><b>First fake “re-verify your account” emails arrive</b></div></div>
-          <div class="threat next"><div class="icon-tile coral">${I.call}</div><div><div class="when">Next</div><b>A call from a friend: “did you get that uni email too?”</b></div></div>
+        <div class="breach-ledger">
+          <div class="breach-col">
+            <div class="breach-head"><span class="breach-uni">TU München</span><span class="breach-date">NOV 2026</span></div>
+            <div class="breach-stat">~60k</div>
+            <div class="breach-unit">student &amp; staff records</div>
+            <p class="breach-desc">myTUM logins &amp; addresses</p>
+          </div>
+          <div class="breach-col">
+            <div class="breach-head"><span class="breach-uni">LMU München</span><span class="breach-date">SEP 2026</span></div>
+            <div class="breach-stat">~600k</div>
+            <div class="breach-unit">student &amp; alumni records</div>
+            <p class="breach-desc">Names, addresses, IBANs</p>
+          </div>
+          <div class="breach-col">
+            <div class="breach-head"><span class="breach-uni">CampusNet</span><span class="breach-date">MAR 2026</span></div>
+            <div class="breach-stat">~1.1M</div>
+            <div class="breach-unit">records across 22 unis</div>
+            <p class="breach-desc">Address records exposed</p>
+          </div>
+        </div>
+        <div class="problem-takeaway">
+          <span class="takeaway-arrow">→</span>
+          <span>Phishing emails stop looking fake when they already know you.</span>
         </div>
       </div>`,
-    notes: "Leaked data makes the whole friend group an easy target. The only training that sticks is training with the people you trust, in a safe, consented space.",
+    notes: "This isn't hypothetical. In 2026 alone, LMU (~600k), TUM (~60k), and 1.1 million students across 22 German universities in the CampusNet leak had their real details exposed — plus Leipzig, Halle, Tübingen, and HSZ-BW. Fake emails don't look fake when they know your real name, address, and IBAN.",
+  },
+  {
+    html: () => `
+      <div class="problem-slide compact">
+        <div class="problem-head">
+          <h2>Parents &amp; grandparents are already the target.</h2>
+        </div>
+        <div class="breach-ledger">
+          <div class="breach-col">
+            <div class="breach-head"><span class="breach-uni">Phone scams<a class="fn-ref" href="https://www.bka.de/DE/AktuelleInformationen/StatistikenLagebilder/PolizeilicheKriminalstatistik/pks_node.html" target="_blank" rel="noopener">1</a></span></div>
+            <div class="breach-stat">€98M+</div>
+            <div class="breach-unit">lost per year in Germany</div>
+            <p class="breach-desc">Enkeltrick &amp; fake police calls</p>
+          </div>
+          <div class="breach-col">
+            <div class="breach-head"><span class="breach-uni">AI fakes<a class="fn-ref" href="https://www.bitkom.org/Presse/Presseinformation" target="_blank" rel="noopener">2</a></span></div>
+            <div class="breach-stat">9%</div>
+            <div class="breach-unit">of Germans fooled / year</div>
+            <p class="breach-desc">Voice, video &amp; photo (up 3×)</p>
+          </div>
+          <div class="breach-col">
+            <div class="breach-head"><span class="breach-uni">Reported cases<a class="fn-ref" href="https://www.bka.de/DE/AktuelleInformationen/StatistikenLagebilder/PolizeilicheKriminalstatistik/pks_node.html" target="_blank" rel="noopener">1</a></span></div>
+            <div class="breach-stat">9,400+</div>
+            <div class="breach-unit">police cases per year</div>
+            <p class="breach-desc">Shock calls &amp; fake officers</p>
+          </div>
+        </div>
+        <div class="problem-takeaway">
+          <span class="takeaway-arrow">→</span>
+          <span>AI voice cloning already removes the last giveaway: it sounds like you.</span>
+        </div>
+        <div class="slide-footnotes">
+          <a href="https://www.bka.de/DE/AktuelleInformationen/StatistikenLagebilder/PolizeilicheKriminalstatistik/pks_node.html" target="_blank" rel="noopener"><sup>1</sup> BKA · Polizeiliche Kriminalstatistik (PKS)</a>
+          <span>·</span>
+          <a href="https://www.bitkom.org/Presse/Presseinformation" target="_blank" rel="noopener"><sup>2</sup> Bitkom · Cybercrime &amp; Deepfake Study</a>
+        </div>
+      </div>`,
+    notes: "And it doesn't stop with students. In Germany, Enkeltrick, shock calls and fake police calls already cause nearly 100 million euros in damage every year — mostly hitting seniors. According to Bitkom, AI deepfake scam victims tripled in a single year (3% to 9%). All it takes is a few seconds of audio to clone a relative's voice.",
   },
   {
     html: () => `
