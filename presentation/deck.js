@@ -16,6 +16,8 @@ const I = {
   wave: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 10v4M7 7v10M11 4v16M15 8v8M19 6v12"/></svg>`,
   cloud: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18a5 5 0 1 1 .9-9.9A6 6 0 0 1 19 10a4 4 0 0 1-1 8z"/></svg>`,
   trash: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>`,
+  speaker: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>`,
+  speakerOff: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9l5 6M22 9l-5 6"/></svg>`,
   lock: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>`,
   book: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 21V5M9 7h6"/></svg>`,
   target: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></svg>`,
@@ -191,11 +193,13 @@ const SLIDES = [
 
 // ---- Roles & devices ----------------------------------------------------------
 const ROLE_KEY = "hym-deck-roles";
-const defaultRoles = { A: { label: "Sam", serial: "" }, B: { label: "Paul", serial: "" } };
+const defaultRoles = { A: { label: "Sam", serial: "", audio: false }, B: { label: "Paul", serial: "", audio: false } };
 let roles = loadRoles();
 let devices = [];
 const mirrors = new Map(); // serial -> PhoneMirror
 const lastScreen = new Map(); // serial -> detected screen
+let audioState = { available: false, devices: {} }; // from /api/audio
+let muted = false; // M key: silence all phones without touching the per-phone switches
 
 function loadRoles() {
   try {
@@ -207,7 +211,9 @@ function loadRoles() {
 function saveRoles() {
   try { localStorage.setItem(ROLE_KEY, JSON.stringify(roles)); } catch {}
 }
-const deviceFor = (role) => devices.find((d) => d.serial === roles[role]?.serial);
+// roles[r].serial holds a device id; any transport serial of that phone also matches.
+const matches = (d, sel) => !!sel && (d.id === sel || d.serial === sel || (d.aliases || []).includes(sel));
+const deviceFor = (role) => devices.find((d) => matches(d, roles[role]?.serial));
 
 async function refreshDevices() {
   try {
@@ -219,9 +225,9 @@ async function refreshDevices() {
   // Auto-assign unassigned roles to free devices in serial order.
   for (const role of ["A", "B"]) {
     if (deviceFor(role)) continue;
-    const taken = new Set(["A", "B"].filter((r) => r !== role).map((r) => roles[r].serial));
-    const free = devices.find((d) => !taken.has(d.serial));
-    if (free && !roles[role].serial) { roles[role].serial = free.serial; saveRoles(); }
+    const otherSel = roles[role === "A" ? "B" : "A"].serial;
+    const free = devices.find((d) => !matches(d, otherSel));
+    if (free && !roles[role].serial) { roles[role].serial = free.id; saveRoles(); }
   }
   // Start mirrors for assigned devices, stop the rest.
   const wanted = new Set(["A", "B"].map((r) => deviceFor(r)?.serial).filter(Boolean));
@@ -231,6 +237,7 @@ async function refreshDevices() {
   for (const [serial, m] of mirrors) {
     if (!wanted.has(serial)) { m.stop(); mirrors.delete(serial); }
   }
+  await syncAudio();
   renderDrawer();
   mountPhones();
 }
@@ -245,7 +252,7 @@ function demoHtml(s) {
   const unit = (role, i) => `
     <div class="phone-unit ${two && i === 1 ? "mirror" : ""}" data-role="${role}">
       <div class="phone-col">
-        <div class="phone-tag"><span class="who"><span class="live-dot"></span><span class="role-name"></span></span><span class="serial"></span></div>
+        <div class="phone-tag"><span class="who"><span class="live-dot"></span><span class="role-name"></span><span class="audio-ind" hidden></span></span><span class="serial"></span></div>
         <div class="phone"><div class="camera"></div><div class="screen"></div></div>
       </div>
       <div class="live-panel" data-tone="navy">
@@ -318,7 +325,7 @@ function mountPhones() {
 
 function prettyName(dev) {
   if (dev.serial.startsWith("emulator-")) return dev.serial;
-  return dev.name.replace(/_/g, " ");
+  return dev.name.replace(/_/g, " ") + (dev.connection === "wifi" ? " · Wi-Fi" : "");
 }
 
 function updatePhoneStates() {
@@ -328,7 +335,26 @@ function updatePhoneStates() {
     const dev = deviceFor(unit.dataset.role);
     const state = dev ? mirrors.get(dev.serial)?.state || "connecting" : "offline";
     unit.querySelectorAll(".live-dot").forEach((d) => { d.className = `live-dot ${state}`; });
+    const ind = unit.querySelector(".audio-ind");
+    const wantsSound = roles[unit.dataset.role].audio && dev;
+    ind.hidden = !wantsSound;
+    if (wantsSound) {
+      const st = muted ? "muted" : audioState.devices[dev.serial]?.state || (audioState.available ? "starting" : "unavailable");
+      ind.className = `audio-ind ${st}`;
+      ind.innerHTML = st === "playing" || st === "starting" ? I.speaker : I.speakerOff;
+      ind.title = { playing: "Sound plays on this computer", starting: "Starting sound…", muted: "Muted (press M)", error: audioState.devices[dev.serial]?.error || "Sound failed, retrying", unavailable: "scrcpy is not installed" }[st] || st;
+    }
   });
+}
+
+// ---- Sound (scrcpy on the server) ---------------------------------------------
+async function syncAudio() {
+  const serials = muted ? [] : ["A", "B"].filter((r) => roles[r].audio).map((r) => deviceFor(r)?.serial).filter(Boolean);
+  try {
+    const res = await fetch("/api/audio", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ serials }) });
+    if (res.ok) audioState = await res.json();
+  } catch {}
+  updatePhoneStates();
 }
 
 function renderPanel(unit) {
@@ -411,6 +437,7 @@ document.addEventListener("keydown", (e) => {
   else if (k === "End") go(SLIDES.length - 1);
   else if (k === "f" || k === "F") document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
   else if (k === "d" || k === "D") document.getElementById("drawer").classList.toggle("open");
+  else if (k === "m" || k === "M") { muted = !muted; syncAudio(); }
   else if (k === "n" || k === "N") document.getElementById("notes").classList.toggle("open");
   else if (k === "?") document.getElementById("help").classList.toggle("open");
   else if (k === "Escape") ["drawer", "notes", "help"].forEach((id) => document.getElementById(id).classList.remove("open"));
@@ -430,21 +457,26 @@ window.addEventListener("hashchange", () => {
 function renderDrawer() {
   const rows = document.getElementById("drawer-rows");
   if (rows.contains(document.activeElement)) return; // don't clobber while editing
-  const opts = (sel) => [`<option value="">— none —</option>`, ...devices.map((d) => `<option value="${d.serial}" ${d.serial === sel ? "selected" : ""}>${d.serial} · ${escapeHtml(d.name)}</option>`)].join("");
-  rows.innerHTML = ["A", "B"].map((r) => `
+  const opts = (sel) => [`<option value="">— none —</option>`, ...devices.map((d) => `<option value="${escapeHtml(d.id)}" ${matches(d, sel) ? "selected" : ""}>${escapeHtml(d.name)} · ${d.connection === "wifi" ? "Wi-Fi" : d.connection === "usb" ? "USB" : d.serial}</option>`)].join("");
+  const html = ["A", "B"].map((r) => `
     <div class="row">
       <label>Phone ${r}</label>
       <input data-role="${r}" data-field="label" value="${escapeHtml(roles[r].label)}" placeholder="Name on stage">
       <select data-role="${r}" data-field="serial">${opts(roles[r].serial)}</select>
-    </div>`).join("") + (devices.length ? "" : `<p class="hint">No devices found by <code>adb devices</code> yet.</p>`);
+      <label class="check"><input type="checkbox" data-role="${r}" data-field="audio" ${roles[r].audio ? "checked" : ""} ${audioState.available ? "" : "disabled"}> Play this phone's sound on this computer</label>
+    </div>`).join("") +
+    (audioState.available ? "" : `<p class="hint">Sound needs scrcpy: <code>brew install scrcpy</code>, then restart the deck server.</p>`) +
+    (devices.length ? "" : `<p class="hint">No devices found by <code>adb devices</code> yet.</p>`);
+  if (rows.dataset.html !== html) { rows.innerHTML = html; rows.dataset.html = html; }
 }
 document.getElementById("drawer-rows").addEventListener("change", (e) => {
   const { role, field } = e.target.dataset;
   if (!role) return;
-  roles[role][field] = e.target.value;
+  roles[role][field] = e.target.type === "checkbox" ? e.target.checked : e.target.value;
   if (field === "serial") {
     const other = role === "A" ? "B" : "A";
-    if (e.target.value && roles[other].serial === e.target.value) roles[other].serial = ""; // swap-friendly
+    const picked = devices.find((d) => d.id === e.target.value);
+    if (picked && matches(picked, roles[other].serial)) roles[other].serial = ""; // swap-friendly
     slideEls.forEach((s) => s.querySelectorAll(".lp-body").forEach((b) => delete b.dataset.key));
   }
   saveRoles();

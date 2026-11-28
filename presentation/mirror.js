@@ -67,6 +67,7 @@ export class PhoneMirror {
         this.ctx.drawImage(frame, 0, 0);
         frame.close();
         this.failures = 0;
+        this.canvas.classList.add("has-frame");
         this.setState("live");
       },
       error: (e) => console.warn(`[decoder ${this.serial}]`, e),
@@ -161,7 +162,8 @@ export class PhoneMirror {
       if (this.canvas.width !== w) { this.canvas.width = w; this.canvas.height = h; }
       this.ctx.drawImage(bmp, 0, 0, w, h);
       bmp.close();
-      this.setState("live");
+      this.canvas.classList.add("has-frame");
+        this.setState("live");
       await sleep(250);
     }
   }

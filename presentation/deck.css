@@ -332,3 +332,24 @@ h2 { font-size: 72px; line-height: 1.06; margin-top: 22px; }
 
 /* Keep long device names from widening the phone column. */
 .phone-tag { width: 0; min-width: 100%; }
+
+/* Sound indicator next to the phone name, and the drawer switch. */
+.audio-ind { display: inline-grid; place-items: center; width: 30px; height: 26px; border-radius: 8px; border: 2px solid var(--ink); }
+.audio-ind[hidden] { display: none; }
+.audio-ind svg { width: 18px; height: 18px; }
+.audio-ind.playing { background: var(--teal-soft); color: var(--teal-dark); }
+.audio-ind.starting { background: var(--sun-soft); color: var(--sun-text); }
+.audio-ind.muted, .audio-ind.unavailable { background: var(--stone); color: var(--muted); }
+.audio-ind.error { background: var(--coral-soft); color: var(--coral); }
+#drawer label.check { display: flex; align-items: center; gap: 10px; font-weight: 600; color: var(--ink); cursor: pointer; }
+#drawer label.check input { width: 18px; height: 18px; accent-color: var(--teal); }
+
+/* Before the first frame arrives (e.g. the phone's screen is off) show a hint. */
+.phone .screen:has(canvas:not(.has-frame))::before {
+  content: "Waiting for the picture…\A Is the phone's screen on?";
+  white-space: pre;
+  position: absolute; inset: 0;
+  display: grid; place-items: center; text-align: center;
+  font: 600 18px/1.6 var(--mono); color: var(--briefing-sub);
+}
+.phone .screen canvas:not(.has-frame) { position: absolute; inset: 0; opacity: 0; }

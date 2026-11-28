@@ -10,6 +10,8 @@
 //   GET /api/h264/:serial     raw H.264 (Annex B) stream from `screenrecord`
 //   GET /api/frame/:serial    single PNG screenshot (fallback mirror mode)
 //   GET /api/screen/:serial   visible texts + foreground package (uiautomator)
+//   GET /api/audio            sound status per device (scrcpy, audio only)
+//   POST /api/audio           {"serials": [...]} which devices play sound on this computer
 
 import { spawn, execFile } from "node:child_process";
 import { createServer } from "node:http";
@@ -21,6 +23,14 @@ const ROOT = fileURLToPath(new URL(".", import.meta.url));
 const PORT = Number(process.env.PORT || 4173);
 const ADB = process.env.ADB || "adb";
 const STREAM_WIDTH = Number(process.env.STREAM_WIDTH || 720);
+// Phones on wireless debugging share the (possibly shaky) venue Wi-Fi, so they get a
+// lighter video stream and a bigger audio buffer than USB phones and emulators.
+const WIFI_STREAM_WIDTH = Number(process.env.WIFI_STREAM_WIDTH || 540);
+const WIFI_STREAM_BITRATE = process.env.WIFI_STREAM_BITRATE || "2000000";
+const WIFI_AUDIO_BUFFER_MS = Number(process.env.WIFI_AUDIO_BUFFER_MS || 200);
+const isWifi = (serial) => /\._adb-tls-connect\._tcp$|^\d{1,3}(\.\d{1,3}){3}:\d+$/.test(serial);
+const SCRCPY = process.env.SCRCPY || "scrcpy";
+const AUDIO_BUFFER_MS = Number(process.env.AUDIO_BUFFER_MS || 60);
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -46,7 +56,7 @@ const deviceInfoCache = new Map();
 
 async function deviceInfo(serial) {
   if (deviceInfoCache.has(serial)) return deviceInfoCache.get(serial);
-  const info = { serial, name: serial, width: 1080, height: 2400 };
+  const info = { serial, name: serial, width: 1080, height: 2400, connection: serial.startsWith("emulator-") ? "emulator" : isWifi(serial) ? "wifi" : "usb" };
   try {
     const size = await adb(["-s", serial, "shell", "wm", "size"]);
     // Prefer "Override size" if set, else physical size.
@@ -60,6 +70,9 @@ async function deviceInfo(serial) {
     } else {
       const model = (await adb(["-s", serial, "shell", "getprop", "ro.product.model"])).trim();
       if (model) info.name = model;
+      // Hardware serial: the same phone on USB and Wi-Fi shows up as two adb serials.
+      const hw = (await adb(["-s", serial, "shell", "getprop", "ro.serialno"])).trim();
+      if (hw) info.hw = hw;
     }
   } catch {}
   deviceInfoCache.set(serial, info);
@@ -75,11 +88,28 @@ async function listDevices() {
     .filter(([serial, state]) => serial && state === "device")
     .map(([serial]) => serial)
     .sort();
-  return Promise.all(serials.map(deviceInfo));
+  const infos = await Promise.all(serials.map(deviceInfo));
+  // Merge transports of the same phone into one device that prefers USB over Wi-Fi.
+  // `id` is stable across transports, so the deck keeps its Phone A/B assignment
+  // when a cable is plugged in or pulled out mid-talk.
+  const rank = { usb: 0, emulator: 0, wifi: 1 };
+  const byId = new Map();
+  for (const info of infos) {
+    const id = info.hw || info.serial;
+    const group = byId.get(id) || [];
+    group.push(info);
+    byId.set(id, group);
+  }
+  return [...byId.entries()]
+    .map(([id, group]) => {
+      group.sort((a, b) => rank[a.connection] - rank[b.connection]);
+      return { ...group[0], id, aliases: group.map((g) => g.serial).concat(id) };
+    })
+    .sort((a, b) => a.serial.localeCompare(b.serial));
 }
 
 function evenSize(info) {
-  const w = Math.min(STREAM_WIDTH, info.width);
+  const w = Math.min(info.connection === "wifi" ? WIFI_STREAM_WIDTH : STREAM_WIDTH, info.width);
   const h = Math.round((info.height * w) / info.width / 8) * 8;
   return `${Math.round(w / 8) * 8}x${h}`;
 }
@@ -90,7 +120,7 @@ async function streamH264(serial, req, res) {
   const args = [
     "-s", serial, "exec-out", "screenrecord",
     "--output-format=h264",
-    "--bit-rate", process.env.STREAM_BITRATE || "6000000",
+    "--bit-rate", info.connection === "wifi" ? WIFI_STREAM_BITRATE : process.env.STREAM_BITRATE || "6000000",
     "--size", evenSize(info),
     "-",
   ];
@@ -192,6 +222,98 @@ function screen(serial) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// ---- Sound via scrcpy (audio only) ---------------------------------------------
+// `screenrecord` has no audio, so sound comes from scrcpy, which plays the phone's
+// whole audio output on this computer (and mutes the phone's own speaker while it
+// runs). The deck tells the server which devices should play; if the deck stops
+// syncing (tab closed), sound stops after AUDIO_IDLE_MS.
+const AUDIO_IDLE_MS = 20000;
+const audio = new Map(); // serial -> { child, state, error, stopping }
+let audioWanted = new Set();
+let audioSyncAt = 0;
+let scrcpyVersion; // undefined = unknown, null = not installed
+
+async function scrcpyAvailable() {
+  if (scrcpyVersion !== undefined) return scrcpyVersion;
+  scrcpyVersion = await new Promise((resolve) => {
+    execFile(SCRCPY, ["--version"], { timeout: 5000 }, (err, out) => resolve(err ? null : out.split(/\r?\n/)[0].trim()));
+  });
+  return scrcpyVersion;
+}
+
+function startAudio(serial) {
+  const entry = { child: null, state: "starting", error: null, stopping: false };
+  audio.set(serial, entry);
+  const child = spawn(
+    SCRCPY,
+    ["-s", serial, "--no-video", "--no-control", "--no-window", "--require-audio", `--audio-buffer=${isWifi(serial) ? WIFI_AUDIO_BUFFER_MS : AUDIO_BUFFER_MS}`],
+    { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ADB } },
+  );
+  entry.child = child;
+  const onOutput = (d) => {
+    for (const line of String(d).split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      if (/INFO: Device:/.test(line)) entry.state = "playing";
+      if (/ERROR|WARN/.test(line)) entry.error = line.replace(/^.*?(ERROR|WARN):\s*/, "");
+      if (/ERROR/.test(line)) process.stderr.write(`[audio ${serial}] ${line}\n`);
+    }
+  };
+  child.stdout.on("data", onOutput);
+  child.stderr.on("data", onOutput);
+  child.on("error", (e) => { entry.error = e.message; });
+  child.on("exit", () => {
+    if (audio.get(serial) !== entry) return;
+    if (entry.stopping || !audioWanted.has(serial)) { audio.delete(serial); return; }
+    // Unexpected exit (phone locked, adb hiccup): retry while still wanted.
+    entry.state = "error";
+    setTimeout(() => {
+      if (audio.get(serial) === entry && audioWanted.has(serial)) startAudio(serial);
+    }, 3000);
+  });
+}
+
+function stopAudio(serial) {
+  const entry = audio.get(serial);
+  if (!entry) return;
+  entry.stopping = true;
+  entry.child?.kill("SIGTERM");
+  audio.delete(serial);
+}
+
+async function syncAudio(serials) {
+  audioWanted = new Set(serials);
+  audioSyncAt = Date.now();
+  if (audioWanted.size && !(await scrcpyAvailable())) return;
+  for (const serial of audioWanted) if (!audio.has(serial)) startAudio(serial);
+  for (const serial of [...audio.keys()]) if (!audioWanted.has(serial)) stopAudio(serial);
+}
+
+async function audioStatus() {
+  const devices = {};
+  for (const [serial, e] of audio) devices[serial] = { state: e.state, error: e.state === "playing" ? null : e.error };
+  return { available: !!(await scrcpyAvailable()), version: scrcpyVersion, devices };
+}
+
+setInterval(() => {
+  if (audio.size && Date.now() - audioSyncAt > AUDIO_IDLE_MS) syncAudio([]);
+}, 5000).unref();
+
+for (const sig of ["SIGINT", "SIGTERM"]) {
+  process.on(sig, () => {
+    for (const serial of [...audio.keys()]) stopAudio(serial);
+    process.exit(0);
+  });
+}
+
+function readJson(req) {
+  return new Promise((resolve, reject) => {
+    let body = "";
+    req.on("data", (c) => { body += c; if (body.length > 1e5) req.destroy(); });
+    req.on("end", () => { try { resolve(body ? JSON.parse(body) : {}); } catch (e) { reject(e); } });
+    req.on("error", reject);
+  });
+}
+
 // ---- HTTP --------------------------------------------------------------------
 function json(res, status, body) {
   res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
@@ -204,6 +326,16 @@ const server = createServer(async (req, res) => {
   try {
     if (parts[0] === "api") {
       if (parts[1] === "devices") return json(res, 200, await listDevices());
+      if (parts[1] === "audio") {
+        if (req.method === "POST") {
+          const { serials = [] } = await readJson(req);
+          if (!Array.isArray(serials) || !serials.every((s) => typeof s === "string" && SERIAL_RE.test(s))) {
+            return json(res, 400, { error: "bad serials" });
+          }
+          await syncAudio(serials);
+        }
+        return json(res, 200, await audioStatus());
+      }
       const serial = decodeURIComponent(parts[2] || "");
       if (!SERIAL_RE.test(serial)) return json(res, 400, { error: "bad serial" });
       if (parts[1] === "h264") return await streamH264(serial, req, res);
@@ -229,8 +361,10 @@ server.listen(PORT, "127.0.0.1", async () => {
   console.log(`HackYourMates deck → http://localhost:${PORT}`);
   try {
     const devices = await listDevices();
-    console.log(devices.length ? devices.map((d) => `  📱 ${d.serial}  ${d.name}  ${d.width}x${d.height}`).join("\n") : "  (no adb devices yet — they are picked up live)");
+    console.log(devices.length ? devices.map((d) => `  📱 ${d.serial}  ${d.name}  ${d.width}x${d.height}  [${d.connection}]`).join("\n") : "  (no adb devices yet — they are picked up live)");
   } catch (e) {
     console.log(`  adb not reachable (${e.message}). Set ADB=/path/to/adb.`);
   }
+  const v = await scrcpyAvailable();
+  console.log(v ? `  🔊 sound available (${v})` : "  🔇 scrcpy not found: phone sound is off (brew install scrcpy)");
 });
