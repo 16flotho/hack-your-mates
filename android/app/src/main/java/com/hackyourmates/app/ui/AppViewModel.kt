@@ -387,7 +387,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     ConsentRequest(groupId = groupId, exerciseConsent = exercise, voiceConsent = enabled),
                 )
             }.onSuccess {
-                _uiState.update { it.copy(isLoading = false, voiceConsent = enabled) }
+                _uiState.update {
+                    // The switch also reads practiceData, so keep it in step.
+                    val practice = it.practiceData?.takeIf { p -> p.activeGroup?.id == groupId }
+                    it.copy(
+                        isLoading = false,
+                        voiceConsent = enabled,
+                        practiceData = practice?.copy(
+                            hasVoiceConsent = enabled,
+                            activeGroup = practice.activeGroup?.copy(voiceConsent = enabled),
+                        ) ?: it.practiceData,
+                    )
+                }
+                refreshPractice(groupId)
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(isLoading = false, errorMessage = err.message ?: "Could not save voice choice.")

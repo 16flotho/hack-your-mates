@@ -30,7 +30,6 @@ class AudioHelper(private val context: Context) {
     private var playbackWaveJob: Job? = null
     private var activePlaybackFile: File? = null
     private var ringtoneJob: Job? = null
-    private var toneGenerator: ToneGenerator? = null
 
     fun startRecording(
         scope: CoroutineScope,
@@ -209,7 +208,6 @@ class AudioHelper(private val context: Context) {
                 Log.w(TAG, "ToneGenerator unavailable", t)
                 null
             }
-            toneGenerator = tg
             try {
                 while (isActive) {
                     tg?.startTone(ToneGenerator.TONE_SUP_RINGTONE, 900)
@@ -226,14 +224,10 @@ class AudioHelper(private val context: Context) {
     }
 
     fun stopIncomingRingtone() {
+        // The ringtone coroutine alone stops and releases its ToneGenerator. Releasing it
+        // here as well is a native double free that aborts the app.
         ringtoneJob?.cancel()
         ringtoneJob = null
-        try {
-            toneGenerator?.stopTone()
-            toneGenerator?.release()
-        } catch (_: Throwable) {
-        }
-        toneGenerator = null
         try {
             getVibrator()?.cancel()
         } catch (_: Throwable) {
