@@ -1,0 +1,628 @@
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import hashlib
+import hmac
+import secrets
+
+from .database import Database
+from .email_delivery import EmailDeliveryNotConfigured, ExerciseEmail
+from .errors import AuthorizationError, ConsentRequired, InvalidInput, NotFound
+
+
+def _now():
+    return datetime.now(timezone.utc)
+
+
+def _timestamp(value):
+    return value.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+
+def _new_password_hash(password):
+    salt = secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 210_000)
+    return f"pbkdf2_sha256${salt.hex()}${digest.hex()}"
+
+
+def _password_matches(password, encoded):
+    try:
+        algorithm, salt_hex, digest_hex = encoded.split("$", 2)
+        if algorithm != "pbkdf2_sha256":
+            return False
+        candidate = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt_hex), 210_000)
+        return hmac.compare_digest(candidate.hex(), digest_hex)
+    except (ValueError, TypeError):
+        return False
+
+
+@dataclass(frozen=True)
+class Account:
+    id: int
+    name: str
+    email: str
+
+
+@dataclass(frozen=True)
+class Group:
+    id: int
+    name: str
+    description: str
+    invite_code: str
+
+
+@dataclass(frozen=True)
+class Participant:
+    id: int
+    name: str
+    email: str
+    consented_to_receive: bool
+
+
+@dataclass(frozen=True)
+class GroupDetails:
+    id: int
+    name: str
+    description: str
+    invite_code: str
+    members: tuple[Participant, ...]
+
+
+@dataclass(frozen=True)
+class Lesson:
+    slug: str
+    title: str
+    content: tuple[str, ...]
+    question: str
+    answers: tuple[str, ...]
+    correct_answer: int
+    completed: bool
+
+
+@dataclass(frozen=True)
+class LessonAnswer:
+    correct: bool
+    completed: bool
+    feedback: str
+
+
+@dataclass(frozen=True)
+class ExerciseRecipient:
+    id: int
+    account_id: int
+    name: str
+    email: str
+    delivery_status: str
+    delivery_error: str | None
+    outcome: str
+
+
+@dataclass(frozen=True)
+class Exercise:
+    id: int
+    group_id: int
+    scenario_title: str
+    scheduled_for: str
+    status: str
+    recipients: tuple[ExerciseRecipient, ...]
+
+
+@dataclass(frozen=True)
+class ReportResult:
+    outcome: str
+    spotting_point_awarded: bool
+    lesson_slug: str
+
+
+@dataclass(frozen=True)
+class RevealResult:
+    exercise_id: int
+    scenario_title: str
+    launcher_name: str
+    lesson_slug: str
+
+
+@dataclass(frozen=True)
+class ScoreEntry:
+    rank: int
+    account_id: int
+    name: str
+    spotting_points: int
+    launcher_points: int
+    total_points: int
+
+
+@dataclass(frozen=True)
+class GroupResults:
+    group_id: int
+    group_name: str
+    leaderboard: tuple[ScoreEntry, ...]
+
+
+@dataclass(frozen=True)
+class ResultRecipient:
+    account_id: int
+    name: str
+    delivery_status: str
+    outcome: str
+
+
+@dataclass(frozen=True)
+class ExerciseDetails:
+    id: int
+    scenario_title: str
+    launcher_name: str
+    recipients: tuple[ResultRecipient, ...]
+
+
+UNIVERSITY_LESSON = {
+    "slug": "university-link",
+    "title": "Check an urgent university message",
+    "content": (
+        "Scammers often borrow a university's name and create urgency around a grant, tuition credit, or account notice.",
+        "A familiar logo does not prove who sent a message. Check the sender address and the destination of a link before opening it.",
+        "When a message asks you to act quickly, go to the university website using a saved address or contact the office through a number you already trust.",
+    ),
+    "question": "A message promises a tuition credit and says you must act today. What is the safest next step?",
+    "answers": (
+        "Open the link in the message because it uses the university logo.",
+        "Visit the official university site yourself or contact its office using known details.",
+        "Reply with your student password to confirm your account.",
+    ),
+    "correct_answer": 1,
+}
+
+UNIVERSITY_SCENARIO = {
+    "slug": "university-tuition-credit",
+    "title": "University tuition credit offer",
+}
+
+
+class HackYourMates:
+    """Application interface for the demo's account, group, learning, and exercise flows."""
+
+    def __init__(self, database_path, email_delivery=None, clock=_now, public_base_url="http://localhost:8000"):
+        self.database = Database(database_path)
+        self.database.initialize()
+        self.email_delivery = email_delivery
+        self.clock = clock
+        self.public_base_url = public_base_url.rstrip("/")
+
+    def create_account(self, name, email, password):
+        name = (name or "").strip()
+        email = (email or "").strip().lower()
+        if not name or not email or "@" not in email or len(name) > 80:
+            raise InvalidInput("Enter your name and a valid email address.")
+        if len(password or "") < 12:
+            raise InvalidInput("Use a password with at least 12 characters.")
+        now = _timestamp(self.clock())
+        try:
+            with self.database.connection() as connection:
+                cursor = connection.execute(
+                    "INSERT INTO accounts(display_name, email, password_hash, created_at) VALUES (?, ?, ?, ?)",
+                    (name, email, _new_password_hash(password), now),
+                )
+                return Account(cursor.lastrowid, name, email)
+        except Exception as error:
+            if "UNIQUE constraint failed: accounts.email" in str(error):
+                raise InvalidInput("An account with that email address already exists.") from error
+            raise
+
+    def authenticate(self, email, password):
+        with self.database.connection() as connection:
+            row = connection.execute(
+                "SELECT id, display_name, email, password_hash FROM accounts WHERE email = ? COLLATE NOCASE",
+                ((email or "").strip(),),
+            ).fetchone()
+        if row is None or not _password_matches(password, row["password_hash"]):
+            return None
+        return Account(row["id"], row["display_name"], row["email"])
+
+    def create_group(self, owner_id, name, description="", consent_to_receive=False):
+        name = (name or "").strip()
+        description = (description or "").strip()
+        if not name or len(name) > 80 or len(description) > 500:
+            raise InvalidInput("Enter a group name of at most 80 characters and a description of at most 500 characters.")
+        invite_code = secrets.token_urlsafe(8).replace("-", "").replace("_", "")[:10].upper()
+        now = _timestamp(self.clock())
+        with self.database.connection() as connection:
+            account = connection.execute("SELECT id FROM accounts WHERE id = ?", (owner_id,)).fetchone()
+            if account is None:
+                raise NotFound("Account not found.")
+            cursor = connection.execute(
+                "INSERT INTO groups(name, description, invite_code, created_by, created_at) VALUES (?, ?, ?, ?, ?)",
+                (name, description, invite_code, owner_id, now),
+            )
+            group_id = cursor.lastrowid
+            consented_at = now if consent_to_receive else None
+            connection.execute(
+                "INSERT INTO memberships(group_id, account_id, consented_at) VALUES (?, ?, ?)",
+                (group_id, owner_id, consented_at),
+            )
+        return Group(group_id, name, description, invite_code)
+
+    def join_group(self, account_id, invite_code, consent_to_receive):
+        with self.database.connection() as connection:
+            group = connection.execute(
+                "SELECT id, name, description, invite_code FROM groups WHERE invite_code = ? COLLATE NOCASE",
+                ((invite_code or "").strip(),),
+            ).fetchone()
+            if group is None:
+                raise NotFound("That invite code is not valid.")
+            account = connection.execute("SELECT id FROM accounts WHERE id = ?", (account_id,)).fetchone()
+            if account is None:
+                raise NotFound("Account not found.")
+            if not consent_to_receive:
+                raise ConsentRequired("Accept the simulated-exercise consent before joining this group.")
+            now = _timestamp(self.clock())
+            connection.execute(
+                "INSERT INTO memberships(group_id, account_id, consented_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(group_id, account_id) DO UPDATE SET consented_at = excluded.consented_at",
+                (group["id"], account_id, now),
+            )
+        return Group(group["id"], group["name"], group["description"], group["invite_code"])
+
+    def group_details(self, account_id, group_id):
+        with self.database.connection() as connection:
+            group = connection.execute(
+                "SELECT g.id, g.name, g.description, g.invite_code FROM groups g "
+                "JOIN memberships mine ON mine.group_id = g.id "
+                "WHERE g.id = ? AND mine.account_id = ?",
+                (group_id, account_id),
+            ).fetchone()
+            if group is None:
+                raise NotFound("Group not found.")
+            rows = connection.execute(
+                "SELECT a.id, a.display_name, a.email, m.consented_at FROM memberships m "
+                "JOIN accounts a ON a.id = m.account_id WHERE m.group_id = ? ORDER BY a.display_name COLLATE NOCASE",
+                (group_id,),
+            ).fetchall()
+        members = tuple(
+            Participant(row["id"], row["display_name"], row["email"], row["consented_at"] is not None)
+            for row in rows
+        )
+        return GroupDetails(group["id"], group["name"], group["description"], group["invite_code"], members)
+
+    def learning_path(self, account_id):
+        with self.database.connection() as connection:
+            account = connection.execute("SELECT id FROM accounts WHERE id = ?", (account_id,)).fetchone()
+            if account is None:
+                raise NotFound("Account not found.")
+            rows = connection.execute(
+                "SELECT lesson_slug FROM lesson_completions WHERE account_id = ?",
+                (account_id,),
+            ).fetchall()
+        completed = {row["lesson_slug"] for row in rows}
+        lesson = UNIVERSITY_LESSON
+        return (
+            Lesson(
+                lesson["slug"], lesson["title"], lesson["content"], lesson["question"],
+                lesson["answers"], lesson["correct_answer"], lesson["slug"] in completed,
+            ),
+        )
+
+    def answer_lesson(self, account_id, lesson_slug, answer_index):
+        if lesson_slug != UNIVERSITY_LESSON["slug"]:
+            raise NotFound("Lesson not found.")
+        try:
+            selected_answer = int(answer_index)
+        except (TypeError, ValueError) as error:
+            raise InvalidInput("Choose one of the lesson answers.") from error
+        if not 0 <= selected_answer < len(UNIVERSITY_LESSON["answers"]):
+            raise InvalidInput("Choose one of the lesson answers.")
+        now = _timestamp(self.clock())
+        correct = selected_answer == UNIVERSITY_LESSON["correct_answer"]
+        with self.database.connection() as connection:
+            account = connection.execute("SELECT id FROM accounts WHERE id = ?", (account_id,)).fetchone()
+            if account is None:
+                raise NotFound("Account not found.")
+            if correct:
+                connection.execute(
+                    "INSERT OR IGNORE INTO lesson_completions(account_id, lesson_slug, completed_at) VALUES (?, ?, ?)",
+                    (account_id, lesson_slug, now),
+                )
+            completed = connection.execute(
+                "SELECT 1 FROM lesson_completions WHERE account_id = ? AND lesson_slug = ?",
+                (account_id, lesson_slug),
+            ).fetchone() is not None
+        feedback = (
+            "Correct. Open the university website yourself or use contact details you already trust."
+            if correct
+            else "That action trusts the message. Verify urgent requests through the university's official site or a known contact. Try again."
+        )
+        return LessonAnswer(correct, completed, feedback)
+
+    def launch_exercise(self, launcher_id, group_id, recipient_ids, scheduled_for=None):
+        recipient_ids = list(recipient_ids or [])
+        if not recipient_ids or len(recipient_ids) != len(set(recipient_ids)):
+            raise InvalidInput("Choose one or more different group members.")
+        now = self.clock()
+        if scheduled_for is None:
+            send_at = now
+        else:
+            if scheduled_for.tzinfo is None or scheduled_for.utcoffset() is None:
+                raise InvalidInput("Choose a scheduled time with a time zone.")
+            send_at = scheduled_for.astimezone(timezone.utc)
+            if send_at <= now.astimezone(timezone.utc):
+                raise InvalidInput("Choose a time in the future, or send the exercise now.")
+        now_text = _timestamp(now)
+        scheduled_text = _timestamp(send_at)
+        initial_status = "sending" if scheduled_for is None else "scheduled"
+        initial_delivery_status = "pending" if scheduled_for is None else "scheduled"
+
+        with self.database.connection() as connection:
+            launcher = connection.execute(
+                "SELECT a.id, a.display_name FROM memberships m JOIN accounts a ON a.id = m.account_id "
+                "WHERE m.group_id = ? AND a.id = ?",
+                (group_id, launcher_id),
+            ).fetchone()
+            if launcher is None:
+                raise NotFound("Group not found.")
+            placeholders = ",".join("?" for _ in recipient_ids)
+            selected = connection.execute(
+                f"SELECT a.id, a.display_name, a.email, m.consented_at FROM memberships m "
+                f"JOIN accounts a ON a.id = m.account_id WHERE m.group_id = ? AND a.id IN ({placeholders})",
+                (group_id, *recipient_ids),
+            ).fetchall()
+            selected_by_id = {row["id"]: row for row in selected}
+            if len(selected_by_id) != len(recipient_ids):
+                raise InvalidInput("Choose recipients who belong to this group; you cannot send an exercise to yourself.")
+            if launcher_id in selected_by_id:
+                raise InvalidInput("You cannot send an exercise to yourself.")
+            if any(row["consented_at"] is None for row in selected):
+                raise ConsentRequired("Only group members who agreed to receive exercises can be selected.")
+            cursor = connection.execute(
+                "INSERT INTO exercises(group_id, launcher_id, scenario_slug, scheduled_for, status, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (group_id, launcher_id, UNIVERSITY_SCENARIO["slug"], scheduled_text, initial_status, now_text),
+            )
+            exercise_id = cursor.lastrowid
+            for recipient_id in recipient_ids:
+                connection.execute(
+                    "INSERT INTO exercise_recipients(exercise_id, account_id, report_code, reveal_token, delivery_status) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (exercise_id, recipient_id, secrets.token_hex(5).upper(), secrets.token_urlsafe(32), initial_delivery_status),
+                )
+
+        if scheduled_for is None:
+            self._deliver_exercise(exercise_id)
+        return self._exercise_snapshot(exercise_id)
+
+    def process_due_exercises(self):
+        now_text = _timestamp(self.clock())
+        with self.database.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            due = connection.execute(
+                "SELECT id FROM exercises WHERE status = 'scheduled' AND scheduled_for <= ? ORDER BY scheduled_for, id",
+                (now_text,),
+            ).fetchall()
+            exercise_ids = [row["id"] for row in due]
+            for exercise_id in exercise_ids:
+                connection.execute("UPDATE exercises SET status = 'sending' WHERE id = ?", (exercise_id,))
+                connection.execute(
+                    "UPDATE exercise_recipients SET delivery_status = 'pending' WHERE exercise_id = ? AND delivery_status = 'scheduled'",
+                    (exercise_id,),
+                )
+        for exercise_id in exercise_ids:
+            self._deliver_exercise(exercise_id)
+        return len(exercise_ids)
+
+    def _deliver_exercise(self, exercise_id):
+        with self.database.connection() as connection:
+            rows = connection.execute(
+                "SELECT e.id, launcher.display_name AS launcher_name, r.id AS recipient_id, r.report_code, "
+                "r.reveal_token, recipient.display_name AS recipient_name, recipient.email "
+                "FROM exercises e JOIN accounts launcher ON launcher.id = e.launcher_id "
+                "JOIN exercise_recipients r ON r.exercise_id = e.id "
+                "JOIN accounts recipient ON recipient.id = r.account_id "
+                "WHERE e.id = ? AND r.delivery_status = 'pending' ORDER BY r.id",
+                (exercise_id,),
+            ).fetchall()
+        for row in rows:
+            reveal_url = f"{self.public_base_url}/exercise/{row['reveal_token']}"
+            email = ExerciseEmail(
+                row["email"],
+                row["recipient_name"],
+                row["launcher_name"],
+                row["report_code"],
+                reveal_url,
+                "".join((
+                    f"Hello {row['recipient_name']},\n\n",
+                    "Northbridge University Financial Aid is offering a tuition credit, but the claim window closes today.\n\n",
+                    f"Review the offer: {reveal_url}\n\n",
+                    "If you think this message is a practice exercise, enter this reporting code in HackYourMates: ",
+                    f"{row['report_code']}\n\n",
+                    "This message is part of a consent-based security training exercise. It does not request credentials.\n",
+                )),
+            )
+            try:
+                if self.email_delivery is None:
+                    raise EmailDeliveryNotConfigured("Email delivery is not configured.")
+                self.email_delivery.send(email)
+                with self.database.connection() as connection:
+                    connection.execute(
+                        "UPDATE exercise_recipients SET delivery_status = 'sent', delivered_at = ? WHERE id = ?",
+                        (_timestamp(self.clock()), row["recipient_id"]),
+                    )
+            except Exception as error:
+                with self.database.connection() as connection:
+                    connection.execute(
+                        "UPDATE exercise_recipients SET delivery_status = 'failed', delivery_error = ? WHERE id = ?",
+                        (str(error)[:250] or "Email delivery failed.", row["recipient_id"]),
+                    )
+        with self.database.connection() as connection:
+            counts = connection.execute(
+                "SELECT delivery_status, COUNT(*) AS count FROM exercise_recipients WHERE exercise_id = ? GROUP BY delivery_status",
+                (exercise_id,),
+            ).fetchall()
+            delivery_counts = {row["delivery_status"]: row["count"] for row in counts}
+            sent = delivery_counts.get("sent", 0)
+            failed = delivery_counts.get("failed", 0)
+            status = "sent" if sent and not failed else "partial" if sent else "failed"
+            connection.execute("UPDATE exercises SET status = ? WHERE id = ?", (status, exercise_id))
+
+    def _exercise_snapshot(self, exercise_id):
+        with self.database.connection() as connection:
+            exercise = connection.execute(
+                "SELECT id, group_id, scheduled_for, status FROM exercises WHERE id = ?",
+                (exercise_id,),
+            ).fetchone()
+            if exercise is None:
+                raise NotFound("Exercise not found.")
+            rows = connection.execute(
+                "SELECT r.id, r.account_id, r.delivery_status, r.delivery_error, r.reported_at, r.clicked_at, "
+                "r.outcome, a.display_name, a.email FROM exercise_recipients r JOIN accounts a ON a.id = r.account_id "
+                "WHERE r.exercise_id = ? ORDER BY a.display_name COLLATE NOCASE",
+                (exercise_id,),
+            ).fetchall()
+        recipients = tuple(
+            ExerciseRecipient(
+                row["id"], row["account_id"], row["display_name"], row["email"],
+                row["delivery_status"], row["delivery_error"], row["outcome"],
+            )
+            for row in rows
+        )
+        return Exercise(
+            exercise["id"], exercise["group_id"], UNIVERSITY_SCENARIO["title"],
+            exercise["scheduled_for"], exercise["status"], recipients,
+        )
+
+    @staticmethod
+    def _outcome(reported_at, clicked_at):
+        if reported_at and (not clicked_at or reported_at <= clicked_at):
+            return "reported"
+        if clicked_at:
+            return "clicked"
+        return "pending"
+
+    def report_exercise(self, account_id, reporting_code):
+        code = (reporting_code or "").strip().upper()
+        now_text = _timestamp(self.clock())
+        with self.database.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT r.id, r.account_id, r.delivery_status, r.reported_at, r.clicked_at, r.outcome, "
+                "e.id AS exercise_id, e.group_id FROM exercise_recipients r "
+                "JOIN exercises e ON e.id = r.exercise_id WHERE r.report_code = ?",
+                (code,),
+            ).fetchone()
+            if row is None or row["account_id"] != account_id or row["delivery_status"] != "sent":
+                raise AuthorizationError("That reporting code is not valid for your account.")
+            first_report = row["reported_at"] is None
+            award_spotting_point = first_report and row["outcome"] == "pending" and row["clicked_at"] is None
+            if first_report:
+                connection.execute(
+                    "UPDATE exercise_recipients SET reported_at = ?, outcome = ? WHERE id = ?",
+                    (now_text, "reported" if award_spotting_point else row["outcome"], row["id"]),
+                )
+            point_awarded = False
+            if award_spotting_point:
+                result = connection.execute(
+                    "INSERT OR IGNORE INTO points(group_id, exercise_id, recipient_id, account_id, kind, created_at) "
+                    "VALUES (?, ?, ?, ?, 'spotting', ?)",
+                    (row["group_id"], row["exercise_id"], row["id"], account_id, now_text),
+                )
+                point_awarded = result.rowcount == 1
+            updated = connection.execute("SELECT outcome FROM exercise_recipients WHERE id = ?", (row["id"],)).fetchone()
+        return ReportResult(updated["outcome"], point_awarded, UNIVERSITY_LESSON["slug"])
+
+    def reveal_exercise(self, reveal_token):
+        token = (reveal_token or "").strip()
+        now_text = _timestamp(self.clock())
+        with self.database.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT r.id, r.delivery_status, r.reported_at, r.clicked_at, r.outcome, "
+                "e.id AS exercise_id, e.group_id, e.launcher_id, launcher.display_name AS launcher_name "
+                "FROM exercise_recipients r JOIN exercises e ON e.id = r.exercise_id "
+                "JOIN accounts launcher ON launcher.id = e.launcher_id WHERE r.reveal_token = ?",
+                (token,),
+            ).fetchone()
+            if row is None or row["delivery_status"] != "sent":
+                raise NotFound("Exercise not found.")
+            point_awarded = row["clicked_at"] is None and row["reported_at"] is None and row["outcome"] == "pending"
+            if row["clicked_at"] is None:
+                connection.execute(
+                    "UPDATE exercise_recipients SET clicked_at = ?, outcome = ? WHERE id = ? AND clicked_at IS NULL",
+                    (now_text, "clicked" if row["outcome"] == "pending" else row["outcome"], row["id"]),
+                )
+                if point_awarded:
+                    connection.execute(
+                        "INSERT OR IGNORE INTO points(group_id, exercise_id, recipient_id, account_id, kind, created_at) "
+                        "VALUES (?, ?, ?, ?, 'launcher', ?)",
+                        (row["group_id"], row["exercise_id"], row["id"], row["launcher_id"], now_text),
+                    )
+        return RevealResult(
+            row["exercise_id"], UNIVERSITY_SCENARIO["title"], row["launcher_name"], UNIVERSITY_LESSON["slug"]
+        )
+
+    def group_results(self, account_id, group_id):
+        with self.database.connection() as connection:
+            group = connection.execute(
+                "SELECT g.id, g.name FROM groups g JOIN memberships m ON m.group_id = g.id "
+                "WHERE g.id = ? AND m.account_id = ?",
+                (group_id, account_id),
+            ).fetchone()
+            if group is None:
+                raise NotFound("Group not found.")
+            rows = connection.execute(
+                "SELECT a.id, a.display_name, "
+                "COALESCE(SUM(CASE WHEN p.kind = 'spotting' THEN 1 ELSE 0 END), 0) AS spotting_points, "
+                "COALESCE(SUM(CASE WHEN p.kind = 'launcher' THEN 1 ELSE 0 END), 0) AS launcher_points "
+                "FROM memberships m JOIN accounts a ON a.id = m.account_id "
+                "LEFT JOIN points p ON p.group_id = m.group_id AND p.account_id = a.id "
+                "WHERE m.group_id = ? GROUP BY a.id, a.display_name",
+                (group_id,),
+            ).fetchall()
+        ordered = sorted(
+            rows,
+            key=lambda row: (
+                -(row["spotting_points"] + row["launcher_points"]),
+                row["display_name"].casefold(),
+            ),
+        )
+        leaderboard = tuple(
+            ScoreEntry(
+                index,
+                row["id"],
+                row["display_name"],
+                row["spotting_points"],
+                row["launcher_points"],
+                row["spotting_points"] + row["launcher_points"],
+            )
+            for index, row in enumerate(ordered, start=1)
+        )
+        return GroupResults(group["id"], group["name"], leaderboard)
+
+    def exercise_results(self, account_id, exercise_id):
+        with self.database.connection() as connection:
+            exercise = connection.execute(
+                "SELECT e.id, e.group_id, e.launcher_id, launcher.display_name AS launcher_name "
+                "FROM exercises e JOIN accounts launcher ON launcher.id = e.launcher_id WHERE e.id = ?",
+                (exercise_id,),
+            ).fetchone()
+            if exercise is None:
+                raise NotFound("Exercise not found.")
+            member = connection.execute(
+                "SELECT 1 FROM memberships WHERE group_id = ? AND account_id = ?",
+                (exercise["group_id"], account_id),
+            ).fetchone()
+            if member is None:
+                raise AuthorizationError("You do not have access to these exercise results.")
+            is_launcher = exercise["launcher_id"] == account_id
+            own_result = connection.execute(
+                "SELECT reported_at, clicked_at FROM exercise_recipients WHERE exercise_id = ? AND account_id = ?",
+                (exercise_id, account_id),
+            ).fetchone()
+            if not is_launcher and (own_result is None or (own_result["reported_at"] is None and own_result["clicked_at"] is None)):
+                raise AuthorizationError("Reveal your own exercise before viewing its results.")
+            condition = "" if is_launcher else "AND (r.reported_at IS NOT NULL OR r.clicked_at IS NOT NULL)"
+            rows = connection.execute(
+                "SELECT r.account_id, r.delivery_status, r.outcome, a.display_name FROM exercise_recipients r "
+                "JOIN accounts a ON a.id = r.account_id WHERE r.exercise_id = ? " + condition +
+                " ORDER BY a.display_name COLLATE NOCASE",
+                (exercise_id,),
+            ).fetchall()
+        recipients = tuple(
+            ResultRecipient(row["account_id"], row["display_name"], row["delivery_status"], row["outcome"])
+            for row in rows
+        )
+        return ExerciseDetails(exercise["id"], UNIVERSITY_SCENARIO["title"], exercise["launcher_name"], recipients)
