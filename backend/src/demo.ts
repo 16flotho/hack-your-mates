@@ -213,6 +213,21 @@ export async function resetDemoState(
     }
   }
 
+  // Face clips of removed accounts, and every video rendered for a call.
+  const avatarSamples = await db
+    .prepare(
+      `SELECT ac.sample_kv_key FROM avatar_clones ac
+       JOIN accounts a ON a.id = ac.account_id
+       WHERE ac.deleted_at IS NULL AND LOWER(a.email) NOT IN (${placeholders})`,
+    )
+    .bind(...defaultEmails)
+    .all<{ sample_kv_key: string }>();
+  for (const row of avatarSamples.results) r2Keys.add(row.sample_kv_key);
+  const callVideos = await db
+    .prepare("SELECT video_kv_key FROM calls WHERE video_kv_key LIKE 'call-video-cache/%'")
+    .all<{ video_kv_key: string }>();
+  for (const row of callVideos.results) r2Keys.add(row.video_kv_key);
+
   let deletedAudioObjects = 0;
   for (const key of r2Keys) {
     try {
@@ -243,6 +258,8 @@ export async function resetDemoState(
       db.prepare("DELETE FROM voice_consents WHERE account_id = ?").bind(accountId),
       db.prepare("DELETE FROM interviews WHERE account_id = ?").bind(accountId),
       db.prepare("DELETE FROM voice_clones WHERE account_id = ?").bind(accountId),
+      db.prepare("DELETE FROM video_consents WHERE account_id = ?").bind(accountId),
+      db.prepare("DELETE FROM avatar_clones WHERE account_id = ?").bind(accountId),
       db.prepare("DELETE FROM lesson_completions WHERE account_id = ?").bind(accountId),
       db.prepare("DELETE FROM accounts WHERE id = ?").bind(accountId),
     ]);

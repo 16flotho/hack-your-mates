@@ -202,6 +202,11 @@ fun HackYourMatesAppRoot(
             composable(Routes.PLAN) {
                 PlanScreen(
                     uiState = uiState,
+                    groupId = uiState.onboardingGroupId.ifBlank {
+                        uiState.activeGroupId ?: uiState.practiceData?.activeGroup?.id.orEmpty()
+                    },
+                    onSetVideoConsent = viewModel::setVideoConsent,
+                    onUploadAvatarVideo = viewModel::uploadAvatarVideo,
                     onBack = navigateBackOrHome,
                     onHome = navigateHome,
                     onLetsGo = {
@@ -241,6 +246,9 @@ fun HackYourMatesAppRoot(
                         navController.navigate(Routes.interview(groupId))
                     },
                     onDeleteVoice = viewModel::deleteVoiceClone,
+                    onSetVideoConsent = viewModel::setVideoConsent,
+                    onUploadAvatarVideo = viewModel::uploadAvatarVideo,
+                    onDeleteAvatar = viewModel::deleteAvatarClone,
                     onSignOut = {
                         viewModel.signOut {
                             navController.navigate(Routes.AUTH_HOME) {

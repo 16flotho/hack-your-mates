@@ -139,10 +139,39 @@ class ApiClient(
     suspend fun submitConsent(request: ConsentRequest): ConsentResponse =
         executeJson(postJsonRequest("/api/onboarding/consent", request))
 
+    suspend fun setVideoConsent(request: VideoConsentRequest): VideoConsentResponse =
+        executeJson(postJsonRequest("/api/consent/video", request))
+
     suspend fun deleteVoice(): DeleteVoiceResponse =
         executeJson(
             Request.Builder()
                 .url(buildUrl("/api/voice"))
+                .withAuth()
+                .delete()
+                .build(),
+        )
+
+    suspend fun uploadAvatarVideo(videoFile: File): AvatarUploadResponse = withContext(Dispatchers.IO) {
+        val multipart = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart(
+                "video",
+                videoFile.name,
+                videoFile.asRequestBody("video/mp4".toMediaType()),
+            )
+            .build()
+        val request = Request.Builder()
+            .url(buildUrl("/api/onboarding/avatar"))
+            .withAuth()
+            .post(multipart)
+            .build()
+        executeJson(request)
+    }
+
+    suspend fun deleteAvatar(): DeleteAvatarResponse =
+        executeJson(
+            Request.Builder()
+                .url(buildUrl("/api/avatar"))
                 .withAuth()
                 .delete()
                 .build(),
@@ -243,23 +272,32 @@ class ApiClient(
         executeJson(postJsonRequest("/api/reports", ReportRequest(reportCode = code.trim())))
 
     suspend fun downloadAuthorizedAudio(audioPathOrUrl: String, filePrefix: String): File =
-        withContext(Dispatchers.IO) {
-            val request = Request.Builder()
-                .url(buildUrl(audioPathOrUrl))
-                .withAuth()
-                .get()
-                .build()
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    throw ApiException(response.code, "Audio download failed (${response.code})")
-                }
-                val bytes = response.body?.bytes()
-                if (response.code == 204 || bytes == null || bytes.isEmpty()) {
-                    throw ApiException(204, "No audio returned")
-                }
-                val outFile = File(context.cacheDir, "${filePrefix}_${System.currentTimeMillis()}.mp3")
-                outFile.writeBytes(bytes)
-                outFile
+        downloadAuthorizedMedia(audioPathOrUrl, filePrefix, "mp3")
+
+    suspend fun downloadAuthorizedVideo(videoPathOrUrl: String, filePrefix: String): File =
+        downloadAuthorizedMedia(videoPathOrUrl, filePrefix, "mp4")
+
+    private suspend fun downloadAuthorizedMedia(
+        pathOrUrl: String,
+        filePrefix: String,
+        ext: String,
+    ): File = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url(buildUrl(pathOrUrl))
+            .withAuth()
+            .get()
+            .build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw ApiException(response.code, "Media download failed (${response.code})")
             }
+            val bytes = response.body?.bytes()
+            if (response.code == 204 || bytes == null || bytes.isEmpty()) {
+                throw ApiException(204, "No media returned")
+            }
+            val outFile = File(context.cacheDir, "${filePrefix}_${System.currentTimeMillis()}.$ext")
+            outFile.writeBytes(bytes)
+            outFile
         }
+    }
 }

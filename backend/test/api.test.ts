@@ -3,14 +3,13 @@ import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import app from "../src/index";
 import { sendCallPush } from "../src/push";
+import * as pushModule from "../src/push";
+import * as videoModule from "../src/video";
 import type { Env } from "../src/types";
 import { NodeSqliteD1Database } from "./d1-adapter";
 import { InMemoryKVNamespace, MockSendEmail } from "./mocks";
 
-const MIGRATION_SQL = readFileSync(
-  resolve(process.cwd(), "migrations/0001_init.sql"),
-  "utf8",
-);
+const MIGRATION_SQL = readFileSync(resolve(process.cwd(), "migrations/0001_init.sql"), "utf8");
 
 interface FetchCallRecord {
   url: string;
@@ -22,7 +21,8 @@ interface FetchCallRecord {
 function createTestEnv(overrides?: Partial<Env>) {
   const deliveryMigration = readFileSync(resolve(process.cwd(), "migrations/0002_delivery_addresses.sql"), "utf8");
   const pushMigration = readFileSync(resolve(process.cwd(), "migrations/0003_push_devices.sql"), "utf8");
-  const db = new NodeSqliteD1Database(`${MIGRATION_SQL}\n${deliveryMigration}\n${pushMigration}`);
+  const videoMigration = readFileSync(resolve(process.cwd(), "migrations/0004_video_calls.sql"), "utf8");
+  const db = new NodeSqliteD1Database(`${MIGRATION_SQL}\n${deliveryMigration}\n${pushMigration}\n${videoMigration}`);
   const kvStore = new InMemoryKVNamespace();
   const mediaKv = kvStore as unknown as KVNamespace;
   const email = new MockSendEmail();
@@ -1344,5 +1344,391 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
     expect(
       Array.from(kvStore.store.keys()).some((k) => k.startsWith("call-tts-cache/")),
     ).toBe(true);
+  });
+
+  it("supports video consent, face sample upload, video call delivery, and avatar deletion", async () => {
+    const { env } = createTestEnv();
+
+    const paulJoin = await req(env, "/api/join/UNICREW", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Paul", email: "paul-video@uni.edu" }),
+    });
+    const paulAuth = (await paulJoin.json()) as { token: string; groupId: string };
+
+    const samJoin = await req(env, "/api/join/UNICREW", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Sam", email: "sam-video@uni.edu" }),
+    });
+    const samAuth = (await samJoin.json()) as { token: string; groupId: string };
+
+    // Sam opts into receiving exercises
+    await req(
+      env,
+      "/api/onboarding/consent",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          groupId: samAuth.groupId,
+          exerciseConsent: true,
+          voiceConsent: false,
+          videoConsent: false,
+        }),
+      },
+      samAuth.token,
+    );
+
+    // Paul opts into voice + video consent
+    const consentRes = await req(
+      env,
+      "/api/onboarding/consent",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          groupId: paulAuth.groupId,
+          exerciseConsent: true,
+          voiceConsent: true,
+          videoConsent: true,
+        }),
+      },
+      paulAuth.token,
+    );
+    expect(consentRes.status).toBe(200);
+
+    // Paul completes voice interview
+    const answerForm = new FormData();
+    answerForm.append("groupId", paulAuth.groupId);
+    answerForm.append("questionIndex", "0");
+    answerForm.append("audio", new Blob(["fake-audio"], { type: "audio/mp4" }), "q0.mp4");
+    await req(
+      env,
+      "/api/onboarding/interview/answer",
+      { method: "POST", body: answerForm },
+      paulAuth.token,
+    );
+    await req(
+      env,
+      "/api/onboarding/interview/finish",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ groupId: paulAuth.groupId }),
+      },
+      paulAuth.token,
+    );
+
+    // Paul uploads face video sample
+    const avatarForm = new FormData();
+    avatarForm.append(
+      "video",
+      new Blob([new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112])], { type: "video/mp4" }),
+      "face.mp4",
+    );
+    const avatarRes = await req(
+      env,
+      "/api/onboarding/avatar",
+      { method: "POST", body: avatarForm },
+      paulAuth.token,
+    );
+    expect(avatarRes.status).toBe(200);
+    const avatarJson = (await avatarRes.json()) as {
+      hasAvatarClone: boolean;
+      avatarCloneStatus: string;
+    };
+    expect(avatarJson.hasAvatarClone).toBe(true);
+    expect(avatarJson.avatarCloneStatus).toBe("ready");
+
+    const practiceRes = await req(env, "/api/practice", {}, paulAuth.token);
+    const practiceJson = (await practiceRes.json()) as {
+      hasVideoConsent: boolean;
+      hasAvatarClone: boolean;
+      canUseVideoCall: boolean;
+    };
+    expect(practiceJson.hasVideoConsent).toBe(true);
+    expect(practiceJson.hasAvatarClone).toBe(true);
+    expect(practiceJson.canUseVideoCall).toBe(true);
+
+    // Launch video_call exercise targeting Sam
+    const samId = ((await (await req(env, "/api/me", {}, samAuth.token)).json()) as { id: string })
+      .id;
+    const exRes = await req(
+      env,
+      "/api/exercises",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          scenario: "university-account-reverification",
+          channels: ["email", "video_call"],
+          targetIds: [samId],
+        }),
+      },
+      paulAuth.token,
+    );
+    expect(exRes.status).toBe(201);
+
+    // Sam polls pending call and gets video metadata + stream
+    const pendingRes = await req(env, "/api/calls/pending", {}, samAuth.token);
+    expect(pendingRes.status).toBe(200);
+    const pendingJson = (await pendingRes.json()) as {
+      call: { id: string; callType: string; hasVideo: boolean; videoUrl: string | null } | null;
+    };
+    expect(pendingJson.call).not.toBeNull();
+    expect(pendingJson.call?.callType).toBe("video");
+    expect(pendingJson.call?.hasVideo).toBe(true);
+    expect(pendingJson.call?.videoUrl).toBe(`/api/calls/${pendingJson.call?.id}/video`);
+
+    const videoStreamRes = await req(env, pendingJson.call!.videoUrl!, {}, samAuth.token);
+    expect(videoStreamRes.status).toBe(200);
+    expect(videoStreamRes.headers.get("Content-Type")).toContain("video/mp4");
+
+    // Paul deletes avatar clone and revokes video consent
+    const delRes = await req(env, "/api/avatar", { method: "DELETE" }, paulAuth.token);
+    expect(delRes.status).toBe(200);
+    const practiceAfter = (await (await req(env, "/api/practice", {}, paulAuth.token)).json()) as {
+      hasVideoConsent: boolean;
+      hasAvatarClone: boolean;
+      canUseVideoCall: boolean;
+    };
+    expect(practiceAfter.hasVideoConsent).toBe(false);
+    expect(practiceAfter.hasAvatarClone).toBe(false);
+    expect(practiceAfter.canUseVideoCall).toBe(false);
+
+    // Deleting the face clip downgrades Sam's still-pending call to audio-only
+    const pendingAfterDelete = (await (
+      await req(env, "/api/calls/pending", {}, samAuth.token)
+    ).json()) as { call: { callType: string; hasVideo: boolean } | null };
+    expect(pendingAfterDelete.call?.callType).toBe("audio");
+    expect(pendingAfterDelete.call?.hasVideo).toBe(false);
+  });
+
+  it("video consent endpoint does not disturb exercise or voice consent", async () => {
+    const { env } = createTestEnv();
+    const join = await req(env, "/api/join/UNICREW", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Nora", email: "nora-video@uni.edu" }),
+    });
+    const auth = (await join.json()) as { token: string; groupId: string };
+
+    // Opt into exercise + voice, but NOT video
+    await req(
+      env,
+      "/api/onboarding/consent",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          groupId: auth.groupId,
+          exerciseConsent: true,
+          voiceConsent: true,
+          videoConsent: false,
+        }),
+      },
+      auth.token,
+    );
+
+    // Grant video consent on its own
+    const vcRes = await req(
+      env,
+      "/api/consent/video",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ groupId: auth.groupId, videoConsent: true }),
+      },
+      auth.token,
+    );
+    expect(vcRes.status).toBe(200);
+
+    // Exercise and voice consent must be untouched
+    const me = (await (await req(env, "/api/me", {}, auth.token)).json()) as {
+      groups: Array<{ voiceConsent: boolean; videoConsent: boolean; canReceiveExercises?: boolean }>;
+    };
+    const group = me.groups[0]!;
+    expect(group.voiceConsent).toBe(true);
+    expect(group.videoConsent).toBe(true);
+
+    // Revoke only video consent; voice stays
+    await req(
+      env,
+      "/api/consent/video",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ groupId: auth.groupId, videoConsent: false }),
+      },
+      auth.token,
+    );
+    const me2 = (await (await req(env, "/api/me", {}, auth.token)).json()) as {
+      groups: Array<{ voiceConsent: boolean; videoConsent: boolean }>;
+    };
+    expect(me2.groups[0]!.voiceConsent).toBe(true);
+    expect(me2.groups[0]!.videoConsent).toBe(false);
+  });
+
+  it("rejects public media requests with a bad signature or no configured secret", async () => {
+    const { env } = createTestEnv();
+    const bad = await req(env, "/api/media/public?key=some/key.mp4&exp=99999999999999&sig=deadbeef");
+    expect(bad.status).toBe(403);
+
+    const { env: noSecretEnv } = createTestEnv({ MEDIA_SIGNING_SECRET: "" });
+    const noSecret = await req(
+      noSecretEnv,
+      "/api/media/public?key=some/key.mp4&exp=99999999999999&sig=deadbeef",
+    );
+    expect(noSecret.status).toBe(403);
+  });
+
+  describe("video calls on top of push delivery", () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    async function setup(overrides: Partial<Env> = {}) {
+      const ctx = createTestEnv({
+        LIPSYNC_PROVIDER: "anam",
+        ANAM_API_KEY: "k",
+        ANAM_AVATAR_ID: "a",
+        ANAM_VOICE_ID: "v",
+        ANAM_OWNER_EMAIL: "Launcher@video.example",
+        ...overrides,
+      });
+      const { env } = ctx;
+      const post = (path: string, body: unknown, token?: string) =>
+        req(env, path, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }, token);
+      const join = async (name: string) =>
+        (await (await post("/api/join/UNICREW", {
+          name,
+          email: `${name.toLowerCase()}@video.example`,
+        })).json()) as { token: string; groupId: string };
+      const launcher = await join("Launcher");
+      const target = await join("Target");
+      await post("/api/onboarding/consent", {
+        groupId: target.groupId,
+        exerciseConsent: true,
+        voiceConsent: false,
+      }, target.token);
+      const form = new FormData();
+      form.append("video", new Blob([new Uint8Array([1, 2, 3])], { type: "video/mp4" }), "face.mp4");
+      await req(env, "/api/onboarding/avatar", { method: "POST", body: form }, launcher.token);
+      const me = (await (await req(env, "/api/me", {}, target.token)).json()) as { id: string };
+      const launcherMe = (await (await req(env, "/api/me", {}, launcher.token)).json()) as { id: string };
+      const setClone = (status: string) =>
+        env.DB.prepare(
+          "INSERT OR REPLACE INTO voice_clones (id, account_id, provider, voice_id, status, created_at, deleted_at) VALUES ('vc', ?, 'elevenlabs', 'own-voice', ?, 1, NULL)",
+        ).bind(launcherMe.id, status).run();
+      await setClone("ready");
+      const launch = () =>
+        post("/api/exercises", {
+          groupId: launcher.groupId,
+          channels: ["email", "video_call"],
+          targetIds: [me.id],
+        }, launcher.token);
+      const consent = (voiceConsent: boolean, videoConsent: boolean | null) =>
+        post("/api/onboarding/consent", {
+          groupId: launcher.groupId,
+          exerciseConsent: true,
+          voiceConsent,
+          videoConsent,
+        }, launcher.token);
+      const pending = async () =>
+        ((await (await req(env, "/api/calls/pending", {}, target.token)).json()) as {
+          call: { videoStatus: string; callType: string; hasVideo: boolean } | null;
+        }).call;
+      return { ...ctx, launcher, launch, consent, pending, setClone };
+    }
+
+    it("requires voice and face consent, and voice changes keep face consent", async () => {
+      const t = await setup();
+      expect((await t.launch()).status).toBe(400);
+      await t.consent(true, null);
+      expect((await t.launch()).status).toBe(400);
+      await t.consent(true, true);
+      await t.consent(false, null);
+      const me = (await (await req(t.env, "/api/me", {}, t.launcher.token)).json()) as {
+        groups: Array<{ videoConsent: boolean }>;
+      };
+      expect(me.groups[0]!.videoConsent).toBe(true);
+      expect((await t.launch()).status).toBe(400);
+    });
+
+    it("pushes once, after rendering, driven by the launcher's live results", async () => {
+      const t = await setup();
+      await t.consent(true, true);
+      const push = vi.spyOn(pushModule, "sendCallPush").mockResolvedValue(undefined);
+      vi.spyOn(videoModule, "createLipSyncJob").mockResolvedValue({ ok: true, jobId: "job", status: "PENDING" });
+      const status = vi
+        .spyOn(videoModule, "getLipSyncJobStatus")
+        .mockResolvedValue({ ok: true, status: "PROCESSING" });
+      vi.spyOn(videoModule, "downloadVideoAsset").mockResolvedValue({
+        ok: true,
+        video: new Uint8Array([9]).buffer,
+        contentType: "video/mp4",
+      });
+
+      const res = await t.launch();
+      expect(res.status).toBe(201);
+      const { exerciseId } = (await res.json()) as { exerciseId: string };
+      const live = () => req(t.env, `/api/results/${exerciseId}/live`, {}, t.launcher.token);
+
+      await live();
+      expect(await t.pending()).toBeNull();
+      expect(push).not.toHaveBeenCalled();
+
+      status.mockResolvedValue({ ok: true, status: "COMPLETED", outputUrl: "https://render.example/v.mp4" });
+      await Promise.all([live(), live()]);
+      expect(push).toHaveBeenCalledTimes(1);
+      expect((await t.pending())?.videoStatus).toBe("ready");
+      expect((await t.kvStore.list({ prefix: "call-video-cache/" })).keys).toHaveLength(1);
+
+      await req(t.env, "/api/demo/reset", { method: "POST" });
+      expect((await t.kvStore.list({ prefix: "call-video-cache/" })).keys).toHaveLength(0);
+      expect((await t.kvStore.list({ prefix: "avatar-samples/" })).keys).toHaveLength(0);
+    });
+
+    it.each([
+      ["lip-sync is off", { LIPSYNC_PROVIDER: "" }],
+      ["only a Sync key is set", { LIPSYNC_PROVIDER: "", SYNC_API_KEY: "k" }],
+      ["the launcher is not the avatar owner", { ANAM_OWNER_EMAIL: "someone@else.example" }],
+      ["no avatar owner is configured", { ANAM_OWNER_EMAIL: "" }],
+    ])("rings at once with the own clip and own voice when %s", async (_name, overrides) => {
+      const t = await setup(overrides);
+      await t.consent(true, true);
+      const push = vi.spyOn(pushModule, "sendCallPush").mockResolvedValue(undefined);
+      const render = vi.spyOn(videoModule, "createLipSyncJob");
+      expect((await t.launch()).status).toBe(201);
+      expect(render).not.toHaveBeenCalled();
+      expect(push).toHaveBeenCalledTimes(1);
+      expect(await t.pending()).toMatchObject({ callType: "video", hasVideo: true, videoStatus: "ready" });
+      const tts = fetchCalls.filter((call) => call.url.includes("/text-to-speech/"));
+      expect(tts.length).toBeGreaterThan(0);
+      expect(tts.every((call) => call.url.includes("/text-to-speech/own-voice"))).toBe(true);
+    });
+
+    it("refuses a video call without a ready voice clone", async () => {
+      const t = await setup();
+      await t.consent(true, true);
+      await t.setClone("failed");
+      expect((await t.launch()).status).toBe(400);
+    });
+
+    it("rings with the raw clip when rendering fails", async () => {
+      const t = await setup();
+      await t.consent(true, true);
+      const push = vi.spyOn(pushModule, "sendCallPush").mockResolvedValue(undefined);
+      vi.spyOn(videoModule, "createLipSyncJob").mockResolvedValue({ ok: true, jobId: "job", status: "PENDING" });
+      vi.spyOn(videoModule, "getLipSyncJobStatus").mockResolvedValue({ ok: true, status: "FAILED" });
+      await t.launch();
+      expect(await t.pending()).toMatchObject({ callType: "video", hasVideo: true, videoStatus: "failed" });
+      expect(push).toHaveBeenCalledTimes(1);
+    });
   });
 });

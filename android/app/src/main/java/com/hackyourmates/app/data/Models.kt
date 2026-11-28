@@ -48,6 +48,8 @@ data class UserProfile(
     val hasVoiceClone: Boolean = false,
     val voiceCloneStatus: String = "none",
     val voiceId: String? = null,
+    val hasAvatarClone: Boolean = false,
+    val avatarCloneStatus: String = "none",
     val activeGroupId: String? = null,
     val groups: List<GroupSummary> = emptyList(),
 )
@@ -59,6 +61,7 @@ data class GroupSummary(
     val inviteCode: String = "",
     val ownerId: String = "",
     val ownerName: String = "",
+    val videoConsent: Boolean = false,
 )
 
 @Serializable
@@ -79,6 +82,8 @@ data class ConsentRequest(
     val groupId: String,
     val exerciseConsent: Boolean,
     val voiceConsent: Boolean,
+    /** Null leaves face-video consent unchanged; false would revoke it. */
+    val videoConsent: Boolean? = null,
     val textVersion: String = "v1-demo-2026-11",
 )
 
@@ -87,8 +92,39 @@ data class ConsentResponse(
     val ok: Boolean = true,
     val exerciseConsent: Boolean = false,
     val voiceConsent: Boolean = false,
+    val videoConsent: Boolean = false,
     val consentedAt: Long? = null,
     val textVersion: String = "v1-demo-2026-11",
+)
+
+@Serializable
+data class VideoConsentRequest(
+    val groupId: String,
+    val videoConsent: Boolean,
+    val textVersion: String = "v1-demo-2026-11",
+)
+
+@Serializable
+data class VideoConsentResponse(
+    val ok: Boolean = true,
+    val groupId: String = "",
+    val videoConsent: Boolean = false,
+)
+
+@Serializable
+data class AvatarUploadResponse(
+    val ok: Boolean = true,
+    val avatarId: String = "",
+    val avatarCloneStatus: String = "ready",
+    val hasAvatarClone: Boolean = true,
+    val mimeType: String = "video/mp4",
+)
+
+@Serializable
+data class DeleteAvatarResponse(
+    val ok: Boolean = true,
+    val deleted: Boolean = true,
+    val message: String = "Face video sample and consent deleted.",
 )
 
 @Serializable
@@ -235,6 +271,10 @@ data class PracticeResponse(
     val hasVoiceClone: Boolean = false,
     val canUseVoiceCall: Boolean = false,
     val voiceCloneStatus: String = "none",
+    val hasVideoConsent: Boolean = false,
+    val hasAvatarClone: Boolean = false,
+    val canUseVideoCall: Boolean = false,
+    val avatarCloneStatus: String = "none",
     val recommendedScenario: String = "university-account-reverification",
     val recommendedChannels: List<String> = listOf("email", "voice_call"),
 ) {
@@ -246,6 +286,12 @@ data class PracticeResponse(
 
     val effectiveHasVoiceConsent: Boolean
         get() = hasVoiceConsent || (activeGroup?.voiceConsent == true)
+
+    val effectiveHasAvatarClone: Boolean
+        get() = hasAvatarClone || avatarCloneStatus == "ready"
+
+    val effectiveHasVideoConsent: Boolean
+        get() = hasVideoConsent || (activeGroup?.videoConsent == true)
 }
 
 @Serializable
@@ -259,6 +305,7 @@ data class GroupDto(
     val isOwner: Boolean = false,
     val exerciseConsent: Boolean = false,
     val voiceConsent: Boolean = false,
+    val videoConsent: Boolean = false,
     val memberCount: Int = 0,
     val receivingCount: Int = 0,
 )
@@ -432,7 +479,11 @@ data class PendingCallDto(
     val callerInitial: String = "S",
     val groupName: String = "Uni crew",
     val script: String = "",
+    val callType: String = "audio",
     val audioUrl: String? = null,
+    val hasVideo: Boolean = false,
+    val videoUrl: String? = null,
+    val videoStatus: String = "none",
     val status: String = "pending",
     val expiresAt: Long = 0,
 )

@@ -87,6 +87,40 @@ fun MailIcon(
 }
 
 @Composable
+fun VideoIcon(
+    tint: Color = Ink,
+    modifier: Modifier = Modifier,
+    size: Dp = 20.dp,
+) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val stroke = w * 0.095f
+        // Camera body
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.12f, h * 0.30f),
+            size = Size(w * 0.52f, h * 0.40f),
+            cornerRadius = CornerRadius(w * 0.08f, w * 0.08f),
+            style = Stroke(width = stroke, join = StrokeJoin.Round),
+        )
+        // Lens triangle
+        val lens = Path().apply {
+            moveTo(w * 0.70f, h * 0.44f)
+            lineTo(w * 0.86f, h * 0.33f)
+            lineTo(w * 0.86f, h * 0.67f)
+            lineTo(w * 0.70f, h * 0.56f)
+            close()
+        }
+        drawPath(
+            path = lens,
+            color = tint,
+            style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+    }
+}
+
+@Composable
 fun PhoneIcon(
     tint: Color = Ink,
     modifier: Modifier = Modifier,

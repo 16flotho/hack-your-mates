@@ -129,6 +129,9 @@ fun MainTabsScreen(
     onSubmitReportCode: (String) -> Unit,
     onRecordVoice: () -> Unit,
     onDeleteVoice: () -> Unit,
+    onSetVideoConsent: (groupId: String, enabled: Boolean) -> Unit,
+    onUploadAvatarVideo: (android.net.Uri) -> Unit,
+    onDeleteAvatar: () -> Unit,
     onSignOut: () -> Unit,
     onClearUnlockBanner: () -> Unit,
     onUpdateBaseUrl: (String) -> Unit,
@@ -221,6 +224,15 @@ fun MainTabsScreen(
             },
             onDeleteVoice = {
                 onDeleteVoice()
+                showSettingsDialog = false
+            },
+            onSetVideoConsent = onSetVideoConsent,
+            onUploadAvatarVideo = { uri ->
+                onUploadAvatarVideo(uri)
+                showSettingsDialog = false
+            },
+            onDeleteAvatar = {
+                onDeleteAvatar()
                 showSettingsDialog = false
             },
             onOpenServerTools = {
@@ -1312,12 +1324,38 @@ private fun AccountSettingsDialog(
     uiState: AppUiState,
     onRecordVoice: () -> Unit,
     onDeleteVoice: () -> Unit,
+    onSetVideoConsent: (groupId: String, enabled: Boolean) -> Unit,
+    onUploadAvatarVideo: (android.net.Uri) -> Unit,
+    onDeleteAvatar: () -> Unit,
     onOpenServerTools: () -> Unit,
     onSignOut: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val hasVoice = uiState.practiceData?.effectiveHasVoiceClone == true ||
         uiState.user?.hasVoiceClone == true
+    val hasAvatar = uiState.practiceData?.effectiveHasAvatarClone == true ||
+        uiState.user?.hasAvatarClone == true
+
+    val videoGroup = uiState.practiceData?.activeGroup
+    val videoOn = uiState.practiceData?.hasVideoConsent == true
+
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var pendingCaptureUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    val captureVideoLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.CaptureVideo(),
+    ) { saved ->
+        val uri = pendingCaptureUri
+        if (saved && uri != null) {
+            onUploadAvatarVideo(uri)
+        }
+    }
+    val pickVideoLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri != null) {
+            onUploadAvatarVideo(uri)
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1326,7 +1364,10 @@ private fun AccountSettingsDialog(
             Text("Security Desk Settings", color = Navy, fontWeight = FontWeight.ExtraBold)
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 Text(
                     text = "Signed in as ${uiState.user?.name ?: "Member"} (${uiState.user?.email ?: ""})",
                     color = Ink,
@@ -1361,6 +1402,71 @@ private fun AccountSettingsDialog(
                     compact = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                HorizontalDivider(color = Line)
+                Text(
+                    text = "FACE VIDEO & AVATAR",
+                    style = MonoTextStyles.Kicker,
+                    color = Teal,
+                )
+                if (videoGroup != null) {
+                    com.hackyourmates.app.ui.components.ConsentToggleCard(
+                        title = "Use my face in ${videoGroup.name}",
+                        description = "Allow practice video calls in this group to use your face and voice. Turn off anytime.",
+                        checked = videoOn,
+                        onCheckedChange = { onSetVideoConsent(videoGroup.id, it) },
+                        icon = {
+                            com.hackyourmates.app.ui.components.VideoIcon(
+                                tint = if (videoOn) Teal else Ink,
+                                size = 22.dp,
+                            )
+                        },
+                        enabled = !uiState.isLoading,
+                    )
+                }
+                Text(
+                    text = when {
+                        hasAvatar && videoOn -> "Your face video sample is active for group-only video calls."
+                        hasAvatar -> "A face video sample is stored, but this group may not use it."
+                        videoOn -> "No face video sample stored yet. Record or upload a 10s clip."
+                        else -> "Turn on the choice above to add a face video."
+                    },
+                    color = Muted,
+                    fontSize = 13.sp,
+                )
+                SecurityButton(
+                    text = if (hasAvatar) "Re-record face video" else "Record face video",
+                    onClick = {
+                        val file = java.io.File(context.cacheDir, "face_capture_${System.currentTimeMillis()}.mp4")
+                        val uri = androidx.core.content.FileProvider.getUriForFile(
+                            context,
+                            "${context.packageName}.fileprovider",
+                            file,
+                        )
+                        pendingCaptureUri = uri
+                        captureVideoLauncher.launch(uri)
+                    },
+                    enabled = videoOn && !uiState.isUploadingAvatar,
+                    variant = SecurityButtonVariant.Primary,
+                    compact = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                SecurityButton(
+                    text = "Choose video file",
+                    onClick = { pickVideoLauncher.launch("video/*") },
+                    enabled = videoOn && !uiState.isUploadingAvatar,
+                    variant = SecurityButtonVariant.Secondary,
+                    compact = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (hasAvatar) {
+                    SecurityButton(
+                        text = "Delete face video",
+                        onClick = onDeleteAvatar,
+                        variant = SecurityButtonVariant.Attack,
+                        compact = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 HorizontalDivider(color = Line)
                 SecurityButton(
                     text = "Server URL & Demo Tools",

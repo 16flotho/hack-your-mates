@@ -47,6 +47,7 @@ import com.hackyourmates.app.ui.components.SecurityButton
 import com.hackyourmates.app.ui.components.SecurityButtonVariant
 import com.hackyourmates.app.ui.components.SecurityTextField
 import com.hackyourmates.app.ui.components.TargetIcon
+import com.hackyourmates.app.ui.components.VideoIcon
 import com.hackyourmates.app.ui.components.TopSecurityBar
 import com.hackyourmates.app.ui.theme.Coral
 import com.hackyourmates.app.ui.theme.Ink
@@ -83,6 +84,7 @@ fun AttackScreen(
     val hasVoiceClone = practice?.effectiveHasVoiceConsent == true &&
         (practice.effectiveHasVoiceClone || uiState.user?.hasVoiceClone == true)
     val canUseVoiceCall = practice?.canUseVoiceCall == true
+    val canUseVideoCall = practice?.canUseVideoCall == true
 
     var selectedScenario by remember(practice?.recommendedScenario) {
         mutableStateOf(
@@ -90,8 +92,14 @@ fun AttackScreen(
                 ?: "university-account-reverification",
         )
     }
-    var useVoiceCall by remember(canUseVoiceCall) {
-        mutableStateOf(canUseVoiceCall)
+    var selectedChannel by remember(canUseVideoCall, canUseVoiceCall) {
+        mutableStateOf(
+            when {
+                canUseVideoCall -> "video_call"
+                canUseVoiceCall -> "voice_call"
+                else -> "email"
+            },
+        )
     }
     val selectedTargetIds = remember { mutableStateListOf<String>() }
     LaunchedEffect(consentingTargets) {
@@ -104,7 +112,11 @@ fun AttackScreen(
 
     val allSelected = consentingTargets.isNotEmpty() &&
         selectedTargetIds.size == consentingTargets.size
-    val channels = if (useVoiceCall && canUseVoiceCall) listOf("email", "voice_call") else listOf("email")
+    val channels = when {
+        selectedChannel == "video_call" && canUseVideoCall -> listOf("email", "video_call")
+        selectedChannel == "voice_call" && canUseVoiceCall -> listOf("email", "voice_call")
+        else -> listOf("email")
+    }
 
     DotGridBackground {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -220,18 +232,28 @@ fun AttackScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         ChoiceTile(
                             title = "Email",
-                            selected = !useVoiceCall || !canUseVoiceCall,
+                            selected = selectedChannel == "email" ||
+                                (selectedChannel == "video_call" && !canUseVideoCall) ||
+                                (selectedChannel == "voice_call" && !canUseVoiceCall),
                             enabled = true,
-                            onClick = { useVoiceCall = false },
+                            onClick = { selectedChannel = "email" },
                             icon = { tint -> MailIcon(tint = tint, size = 22.dp) },
                             modifier = Modifier.weight(1f),
                         )
                         ChoiceTile(
                             title = if (hasVoiceClone) "Email + your voice" else "Email + call",
-                            selected = useVoiceCall && canUseVoiceCall,
+                            selected = selectedChannel == "voice_call" && canUseVoiceCall,
                             enabled = canUseVoiceCall,
-                            onClick = { if (canUseVoiceCall) useVoiceCall = true },
+                            onClick = { if (canUseVoiceCall) selectedChannel = "voice_call" },
                             icon = { tint -> PhoneIcon(tint = tint, size = 22.dp) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        ChoiceTile(
+                            title = "Email + video",
+                            selected = selectedChannel == "video_call" && canUseVideoCall,
+                            enabled = canUseVideoCall,
+                            onClick = { if (canUseVideoCall) selectedChannel = "video_call" },
+                            icon = { tint -> VideoIcon(tint = tint, size = 22.dp) },
                             modifier = Modifier.weight(1f),
                         )
                     }

@@ -26,10 +26,19 @@ import { buildExerciseEmail, getDebriefContent, sendExerciseEmail } from "./emai
 import { buildLearnPayload, findLessonBySlug } from "./lessons";
 import { extractInterviewContext, generateCallScript, generateEmailCopy, toSpeechWithPauses } from "./llm";
 import { getMedia, putMedia } from "./media";
+import {
+  createLipSyncJob,
+  downloadVideoAsset,
+  getLipSyncJobStatus,
+  lipSyncAllowedFor,
+  lipSyncNeedsPublicMedia,
+  lipSyncProviderConfigured,
+} from "./video";
 import { sendCallPush } from "./push";
 import type {
   AccountRow,
   AuthContext,
+  AvatarCloneRow,
   CallRow,
   EmailBodyStructure,
   Env,
@@ -41,6 +50,7 @@ import type {
   InterviewContext,
   InterviewRow,
   RedFlagItem,
+  VideoConsentRow,
   VoiceCloneRow,
   VoiceConsentRow,
 } from "./types";
@@ -52,6 +62,9 @@ type Variables = {
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
 
 const CALL_EXPIRY_MS = 60_000;
+// How long a video call may wait for its Sync.so lip-sync render before it rings
+// with the raw face clip instead. The ring window starts after this, not before.
+const VIDEO_RENDER_TIMEOUT_MS = 90_000;
 const SIMULATED_MAYA_DELAY_MS = 6_000;
 const SIMULATED_LEO_DELAY_MS = 10_000;
 const DEFAULT_VOICE_CONSENT_VERSION = "v1-demo-2026-11";
@@ -158,6 +171,194 @@ async function hasActiveVoiceConsent(
     )
     .bind(accountId, groupId)
     .first<VoiceConsentRow>();
+}
+
+async function getLatestAvatarClone(
+  db: D1Database,
+  accountId: string,
+): Promise<AvatarCloneRow | null> {
+  return db
+    .prepare(
+      `SELECT id, account_id, provider, sample_kv_key, mime_type, status, created_at, deleted_at
+       FROM avatar_clones
+       WHERE account_id = ? AND deleted_at IS NULL
+       ORDER BY created_at DESC
+       LIMIT 1`,
+    )
+    .bind(accountId)
+    .first<AvatarCloneRow>();
+}
+
+async function hasActiveVideoConsent(
+  db: D1Database,
+  accountId: string,
+  groupId: string,
+): Promise<VideoConsentRow | null> {
+  return db
+    .prepare(
+      `SELECT id, account_id, group_id, consented_at, text_version, revoked_at
+       FROM video_consents
+       WHERE account_id = ? AND group_id = ? AND revoked_at IS NULL
+       ORDER BY consented_at DESC
+       LIMIT 1`,
+    )
+    .bind(accountId, groupId)
+    .first<VideoConsentRow>();
+}
+
+async function notifyIncomingCall(env: Env, recipientId: string, callId: string): Promise<void> {
+  try {
+    await sendCallPush(env, recipientId, callId);
+  } catch (error) {
+    console.error("Call push failed", error instanceof Error ? error.message : "unknown error");
+  }
+}
+
+// Advances in-flight lip-sync renders. Both the recipient's call polling and the
+// launcher's live results drive this, so a backgrounded recipient still gets the
+// push when the video is ready. The ring window (created_at) restarts on resolve.
+async function resolveRenderingVideoCalls(
+  env: Env,
+  scope: { recipientId: string } | { exerciseId: string },
+): Promise<void> {
+  const [column, value] =
+    "recipientId" in scope
+      ? ["recipient_id", scope.recipientId]
+      : ["exercise_id", scope.exerciseId];
+  const generating = await env.DB.prepare(
+    `SELECT id, recipient_id, video_job_id, created_at FROM calls
+     WHERE ${column} = ? AND status = 'pending' AND call_type = 'video'
+       AND video_status = 'generating'
+     ORDER BY created_at DESC
+     LIMIT 5`,
+  )
+    .bind(value)
+    .all<{ id: string; recipient_id: string; video_job_id: string | null; created_at: number }>();
+
+  for (const row of generating.results) {
+    const jobStatus = row.video_job_id
+      ? await getLipSyncJobStatus(env, row.video_job_id)
+      : ({ ok: false, error: "missing job id" } as const);
+
+    let videoKey: string | null = null;
+    if (jobStatus.ok && jobStatus.status === "COMPLETED" && jobStatus.outputUrl) {
+      const downloaded = await downloadVideoAsset(jobStatus.outputUrl);
+      if (downloaded.ok) {
+        videoKey = `call-video-cache/${row.id}.mp4`;
+        await putMedia(env.MEDIA_KV, videoKey, downloaded.video, downloaded.contentType);
+      }
+    }
+
+    const gaveUp =
+      (jobStatus.ok && jobStatus.status === "FAILED") ||
+      !row.video_job_id ||
+      nowMs() - row.created_at > VIDEO_RENDER_TIMEOUT_MS;
+    if (!videoKey && !gaveUp) continue;
+
+    // Claim the transition so concurrent pollers push only once. On failure the
+    // raw face clip stays in place (video_kv_key already points at it).
+    const claimed = await env.DB.prepare(
+      `UPDATE calls SET video_kv_key = COALESCE(?, video_kv_key), video_status = ?, created_at = ?
+       WHERE id = ? AND status = 'pending' AND call_type = 'video' AND video_status = 'generating'`,
+    )
+      .bind(videoKey, videoKey ? "ready" : "failed", nowMs(), row.id)
+      .run();
+
+    if (claimed.meta.changes) {
+      await notifyIncomingCall(env, row.recipient_id, row.id);
+    } else if (videoKey) {
+      // Lost the race. Keep the file only if another poller stored the same render;
+      // if the face was deleted meanwhile, its render must not linger.
+      const current = await env.DB.prepare("SELECT video_kv_key FROM calls WHERE id = ?")
+        .bind(row.id)
+        .first<{ video_kv_key: string | null }>();
+      if (current?.video_kv_key !== videoKey) {
+        await env.MEDIA_KV.delete(videoKey).catch(() => undefined);
+      }
+    }
+  }
+}
+
+// Signed media URLs let Sync.so fetch a face clip / voice audio without a session.
+// They require a real configured secret: without one, no URLs are issued and the
+// public media endpoint rejects everything (video calls fall back to the raw clip).
+function getMediaSigningSecret(env: Env): string | null {
+  const secret = (env.MEDIA_SIGNING_SECRET ?? "").trim();
+  return secret.length >= 16 ? secret : null;
+}
+
+async function hmacSha256Hex(secret: string, message: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(message));
+  return Array.from(new Uint8Array(mac), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function timingSafeEqualHex(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+// Sync.so downloads inputs from APP_BASE_URL, so lip-sync only works when that
+// URL is reachable from the public internet (not localhost / emulator / LAN).
+function isPubliclyReachableBaseUrl(baseUrl: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(baseUrl);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== "https:") return false;
+  const host = url.hostname.toLowerCase();
+  if (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host === "0.0.0.0" ||
+    host.startsWith("127.") ||
+    host.startsWith("10.") ||
+    host.startsWith("192.168.") ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+    host === "[::1]"
+  ) {
+    return false;
+  }
+  return true;
+}
+
+async function createSignedMediaUrl(
+  env: Env,
+  secret: string,
+  kvKey: string,
+  ttlMs = 10 * 60 * 1000,
+): Promise<string> {
+  const exp = nowMs() + ttlMs;
+  const sig = await hmacSha256Hex(secret, `${kvKey}|${exp}`);
+  const encodedKey = encodeURIComponent(kvKey);
+  return `${env.APP_BASE_URL.replace(/\/$/, "")}/api/media/public?key=${encodedKey}&exp=${exp}&sig=${sig}`;
+}
+
+async function verifySignedMediaParams(
+  env: Env,
+  kvKey: string,
+  expStr: string | undefined,
+  sig: string | undefined,
+): Promise<boolean> {
+  const secret = getMediaSigningSecret(env);
+  if (!secret || !kvKey || !expStr || !sig) return false;
+  const exp = Number(expStr);
+  if (!Number.isFinite(exp) || exp < nowMs()) return false;
+  const expected = await hmacSha256Hex(secret, `${kvKey}|${exp}`);
+  return timingSafeEqualHex(expected, sig.toLowerCase());
 }
 
 async function materializeSimulatedOutcomes(
@@ -653,6 +854,13 @@ app.get("/api/me", async (c) => {
   }
 
   const voiceClone = await getLatestVoiceClone(c.env.DB, auth.account.id);
+  const avatarClone = await getLatestAvatarClone(c.env.DB, auth.account.id);
+  const videoConsentsRes = await c.env.DB.prepare(
+    `SELECT group_id FROM video_consents WHERE account_id = ? AND revoked_at IS NULL`,
+  )
+    .bind(auth.account.id)
+    .all<{ group_id: string }>();
+  const videoConsentGroups = new Set(videoConsentsRes.results.map((r) => r.group_id));
   const latestInterview = await c.env.DB.prepare(
     `SELECT id, group_id, context_json, created_at
      FROM interviews
@@ -677,6 +885,7 @@ app.get("/api/me", async (c) => {
       exerciseConsentedAt: g.exercise_consented_at,
       voiceConsent: Boolean(vc),
       voiceConsentedAt: vc?.consentedAt ?? null,
+      videoConsent: videoConsentGroups.has(g.id),
     };
   });
 
@@ -688,6 +897,8 @@ app.get("/api/me", async (c) => {
     hasVoiceClone: Boolean(voiceClone && voiceClone.status === "ready"),
     voiceCloneStatus: voiceClone?.status ?? "none",
     voiceId: voiceClone?.voice_id || null,
+    hasAvatarClone: Boolean(avatarClone && avatarClone.status === "ready"),
+    avatarCloneStatus: avatarClone?.status ?? "none",
     activeGroupId: groups[0]?.id ?? null,
     account: {
       id: auth.account.id,
@@ -726,6 +937,7 @@ app.post("/api/onboarding/consent", async (c) => {
       groupId?: string;
       exerciseConsent?: boolean;
       voiceConsent?: boolean;
+      videoConsent?: boolean;
       textVersion?: string;
     }>()
     .catch(() => null);
@@ -757,6 +969,7 @@ app.post("/api/onboarding/consent", async (c) => {
   const now = nowMs();
   const exerciseConsent = Boolean(body?.exerciseConsent);
   const voiceConsent = Boolean(body?.voiceConsent);
+  const videoConsent = Boolean(body?.videoConsent);
   const textVersion = body?.textVersion?.trim() || DEFAULT_VOICE_CONSENT_VERSION;
 
   await c.env.DB.prepare(
@@ -785,13 +998,199 @@ app.post("/api/onboarding/consent", async (c) => {
       .run();
   }
 
+  if (videoConsent) {
+    await c.env.DB.prepare(
+      "UPDATE video_consents SET revoked_at = ? WHERE account_id = ? AND group_id = ? AND revoked_at IS NULL",
+    )
+      .bind(now, auth.account.id, groupId)
+      .run();
+    await c.env.DB.prepare(
+      `INSERT INTO video_consents (id, account_id, group_id, consented_at, text_version, revoked_at)
+       VALUES (?, ?, ?, ?, ?, NULL)`,
+    )
+      .bind(generateId(), auth.account.id, groupId, now, textVersion)
+      .run();
+  } else if (body?.videoConsent === false) {
+    await c.env.DB.prepare(
+      "UPDATE video_consents SET revoked_at = ? WHERE account_id = ? AND group_id = ? AND revoked_at IS NULL",
+    )
+      .bind(now, auth.account.id, groupId)
+      .run();
+  }
+
   return c.json({
     ok: true,
     groupId,
     exerciseConsent,
     voiceConsent,
+    videoConsent,
     consentedAt: now,
     textVersion,
+  });
+});
+
+// Grants or revokes ONLY face-video consent for one group. Unlike
+// /api/onboarding/consent it never touches exercise or voice consent.
+app.post("/api/consent/video", async (c) => {
+  const auth = await requireAuth(c);
+  if (!auth) {
+    return c.json({ error: "Authentication required" }, 401);
+  }
+
+  const body = await c.req
+    .json<{ groupId?: string; videoConsent?: boolean; textVersion?: string }>()
+    .catch(() => null);
+  const groupId = body?.groupId?.trim();
+  if (!groupId || typeof body?.videoConsent !== "boolean") {
+    return c.json({ error: "groupId and videoConsent (boolean) are required" }, 400);
+  }
+
+  const membership = await c.env.DB.prepare(
+    "SELECT account_id FROM group_memberships WHERE account_id = ? AND group_id = ?",
+  )
+    .bind(auth.account.id, groupId)
+    .first<{ account_id: string }>();
+  if (!membership) {
+    return c.json({ error: "You are not a member of this group" }, 403);
+  }
+
+  const now = nowMs();
+  await c.env.DB.prepare(
+    "UPDATE video_consents SET revoked_at = ? WHERE account_id = ? AND group_id = ? AND revoked_at IS NULL",
+  )
+    .bind(now, auth.account.id, groupId)
+    .run();
+  if (body.videoConsent) {
+    await c.env.DB.prepare(
+      `INSERT INTO video_consents (id, account_id, group_id, consented_at, text_version, revoked_at)
+       VALUES (?, ?, ?, ?, ?, NULL)`,
+    )
+      .bind(
+        generateId(),
+        auth.account.id,
+        groupId,
+        now,
+        body.textVersion?.trim() || DEFAULT_VOICE_CONSENT_VERSION,
+      )
+      .run();
+  }
+
+  return c.json({ ok: true, groupId, videoConsent: body.videoConsent, updatedAt: now });
+});
+
+app.post("/api/onboarding/avatar", async (c) => {
+  const auth = await requireAuth(c);
+  if (!auth) {
+    return c.json({ error: "Authentication required" }, 401);
+  }
+
+  const form = await c.req.formData().catch(() => null);
+  if (!form) {
+    return c.json({ error: "Multipart form data with a video file is required" }, 400);
+  }
+
+  const videoEntry = form.get("video");
+  if (
+    !videoEntry ||
+    typeof videoEntry === "string" ||
+    typeof (videoEntry as File).arrayBuffer !== "function" ||
+    (videoEntry as File).size === 0
+  ) {
+    return c.json({ error: "A non-empty video file is required" }, 400);
+  }
+  const videoFile = videoEntry as File;
+  if (videoFile.size > 20 * 1024 * 1024) {
+    return c.json({ error: "Video sample must be under 20 MB" }, 400);
+  }
+
+  const now = nowMs();
+  const avatarId = generateId();
+  const mimeType = videoFile.type || "video/mp4";
+  const kvKey = `avatar-samples/${auth.account.id}/${avatarId}.mp4`;
+  const bytes = await videoFile.arrayBuffer();
+
+  await putMedia(c.env.MEDIA_KV, kvKey, bytes, mimeType, {
+    accountId: auth.account.id,
+  });
+
+  await c.env.DB.prepare(
+    "UPDATE avatar_clones SET status = 'deleted', deleted_at = ? WHERE account_id = ? AND deleted_at IS NULL",
+  )
+    .bind(now, auth.account.id)
+    .run();
+
+  await c.env.DB.prepare(
+    `INSERT INTO avatar_clones (id, account_id, provider, sample_kv_key, mime_type, status, created_at, deleted_at)
+     VALUES (?, ?, 'sync-so', ?, ?, 'ready', ?, NULL)`,
+  )
+    .bind(avatarId, auth.account.id, kvKey, mimeType, now)
+    .run();
+
+  return c.json({
+    ok: true,
+    avatarId,
+    avatarCloneStatus: "ready",
+    hasAvatarClone: true,
+    mimeType,
+  });
+});
+
+app.delete("/api/avatar", async (c) => {
+  const auth = await requireAuth(c);
+  if (!auth) {
+    return c.json({ error: "Authentication required" }, 401);
+  }
+
+  const now = nowMs();
+  await c.env.DB.prepare(
+    "UPDATE video_consents SET revoked_at = ? WHERE account_id = ? AND revoked_at IS NULL",
+  )
+    .bind(now, auth.account.id)
+    .run();
+
+  const activeAvatars = await c.env.DB.prepare(
+    "SELECT id, sample_kv_key FROM avatar_clones WHERE account_id = ? AND deleted_at IS NULL",
+  )
+    .bind(auth.account.id)
+    .all<{ id: string; sample_kv_key: string }>();
+
+  for (const row of activeAvatars.results) {
+    await c.env.MEDIA_KV.delete(row.sample_kv_key).catch(() => undefined);
+    await c.env.DB.prepare(
+      "UPDATE avatar_clones SET status = 'deleted', deleted_at = ? WHERE id = ?",
+    )
+      .bind(now, row.id)
+      .run();
+  }
+
+  // Remove every video generated from this face (lip-sync renders) and turn any
+  // of this person's video calls still in the system into plain audio calls.
+  const faceCalls = await c.env.DB.prepare(
+    `SELECT cl.id, cl.video_kv_key FROM calls cl
+     JOIN exercises e ON e.id = cl.exercise_id
+     WHERE e.launcher_id = ? AND cl.call_type = 'video'`,
+  )
+    .bind(auth.account.id)
+    .all<{ id: string; video_kv_key: string | null }>();
+
+  for (const row of faceCalls.results) {
+    if (row.video_kv_key?.startsWith("call-video-cache/")) {
+      await c.env.MEDIA_KV.delete(row.video_kv_key).catch(() => undefined);
+    }
+    await c.env.DB.prepare(
+      `UPDATE calls SET call_type = 'audio', video_kv_key = NULL, video_job_id = NULL,
+              video_status = 'none'
+       WHERE id = ?`,
+    )
+      .bind(row.id)
+      .run();
+  }
+
+  return c.json({
+    ok: true,
+    deleted: true,
+    message: "Face video sample and consent deleted.",
+    revokedAt: now,
   });
 });
 
@@ -1582,6 +1981,14 @@ app.get("/api/practice", async (c) => {
 
   const receivingCount = members.filter((m) => m.exerciseConsent).length;
   const hasVoiceClone = Boolean(voiceClone && voiceClone.status === "ready");
+  const avatarClone = await getLatestAvatarClone(c.env.DB, auth.account.id);
+  const myVideoConsentRow = await hasActiveVideoConsent(
+    c.env.DB,
+    auth.account.id,
+    activeGroupRow.id,
+  );
+  const myVideoConsent = Boolean(myVideoConsentRow);
+  const hasAvatarClone = Boolean(avatarClone && avatarClone.status === "ready");
   const activeGroupDto = {
     id: activeGroupRow.id,
     name: activeGroupRow.name,
@@ -1594,6 +2001,7 @@ app.get("/api/practice", async (c) => {
     isOwner: activeGroupRow.owner_id === auth.account.id,
     exerciseConsent: activeGroupRow.exercise_consented_at !== null,
     voiceConsent: myVoiceConsent,
+    videoConsent: myVideoConsent,
   };
 
   return c.json({
@@ -1609,6 +2017,7 @@ app.get("/api/practice", async (c) => {
       isOwner: g.owner_id === auth.account.id,
       exerciseConsent: g.exercise_consented_at !== null,
       voiceConsent: voiceConsentedIds.has(auth.account.id) && g.id === activeGroupRow.id,
+      videoConsent: myVideoConsent && g.id === activeGroupRow.id,
     })),
     activeGroup: activeGroupDto,
     members,
@@ -1617,6 +2026,10 @@ app.get("/api/practice", async (c) => {
     hasVoiceClone,
     canUseVoiceCall: true,
     voiceCloneStatus: voiceClone?.status ?? "none",
+    hasVideoConsent: myVideoConsent,
+    hasAvatarClone,
+    canUseVideoCall: myVoiceConsent && hasVoiceClone && myVideoConsent && hasAvatarClone,
+    avatarCloneStatus: avatarClone?.status ?? "none",
     recommendedScenario:
       ctx?.recommended_scenario ?? "university-account-reverification",
     recommendedChannels: ctx?.recommended_channels ?? ["email", "voice_call"],
@@ -1805,9 +2218,17 @@ app.post("/api/exercises", async (c) => {
   if (normalizedChannelSet.size === 0) {
     normalizedChannelSet.add("email");
   }
+  const wantsVideoCall =
+    normalizedChannelSet.has("video_call") || normalizedChannelSet.has("video");
   const wantsCall =
-    normalizedChannelSet.has("call") || normalizedChannelSet.has("voice_call");
-  const channelsString = wantsCall ? "email,call" : "email";
+    wantsVideoCall ||
+    normalizedChannelSet.has("call") ||
+    normalizedChannelSet.has("voice_call");
+  const channelsString = wantsVideoCall
+    ? "email,video_call"
+    : wantsCall
+      ? "email,call"
+      : "email";
 
   // A clone can only be used with consent for this group; otherwise use the stock voice.
   const voiceConsent = wantsCall
@@ -1816,6 +2237,35 @@ app.post("/api/exercises", async (c) => {
   let voiceClone = wantsCall && voiceConsent
     ? await getLatestVoiceClone(c.env.DB, auth.account.id)
     : null;
+
+  // A video call uses the launcher's face, so it always needs explicit consent.
+  // Plain voice calls need none: without it they use the stock voice.
+  if (wantsVideoCall && !voiceConsent) {
+    return c.json(
+      { error: "Voice consent is required before launching video-call exercises" },
+      400,
+    );
+  }
+
+  const videoConsent = wantsVideoCall
+    ? await hasActiveVideoConsent(c.env.DB, auth.account.id, groupId)
+    : null;
+  const avatarClone = wantsVideoCall
+    ? await getLatestAvatarClone(c.env.DB, auth.account.id)
+    : null;
+
+  if (wantsVideoCall && !videoConsent) {
+    return c.json(
+      { error: "Video consent is required before launching video-call exercises" },
+      400,
+    );
+  }
+  if (wantsVideoCall && (!avatarClone || avatarClone.status !== "ready")) {
+    return c.json(
+      { error: "Upload a short face video sample first before launching a video call." },
+      400,
+    );
+  }
 
   // Wait briefly if a background voice clone is still finishing
   if (wantsCall && voiceClone?.status === "cloning") {
@@ -1826,6 +2276,14 @@ app.post("/api/exercises", async (c) => {
         break;
       }
     }
+  }
+
+  // A video call always speaks in the launcher's own voice, never the stock one.
+  if (wantsVideoCall && (voiceClone?.status !== "ready" || !voiceClone.voice_id)) {
+    return c.json(
+      { error: "Record your voice first: video calls only use your own cloned voice." },
+      400,
+    );
   }
 
   // Determine recipients
@@ -2069,10 +2527,57 @@ app.post("/api/exercises", async (c) => {
         }
       }
 
+      const callType = wantsVideoCall ? "video" : "audio";
+      let videoKvKey: string | null = null;
+      let videoJobId: string | null = null;
+      let videoStatus: "none" | "generating" | "ready" | "failed" = "none";
+
+      if (wantsVideoCall && avatarClone) {
+        // The raw face clip is always the fallback video (played muted next to the
+        // cloned audio). A lip-synced render replaces it only if the configured
+        // provider succeeds.
+        videoKvKey = avatarClone.sample_kv_key;
+        videoStatus = "ready";
+        if (lipSyncProviderConfigured(c.env) && lipSyncAllowedFor(c.env, auth.account.email)) {
+          let job: Awaited<ReturnType<typeof createLipSyncJob>> | null = null;
+          if (lipSyncNeedsPublicMedia(c.env)) {
+            // sync / replicate: the provider downloads the face clip + TTS audio
+            // from us, so we need public, signed media URLs and real TTS audio.
+            const signingSecret = getMediaSigningSecret(c.env);
+            if (
+              audioR2Key &&
+              signingSecret !== null &&
+              isPubliclyReachableBaseUrl(c.env.APP_BASE_URL)
+            ) {
+              const [signedVideoUrl, signedAudioUrl] = await Promise.all([
+                createSignedMediaUrl(c.env, signingSecret, avatarClone.sample_kv_key),
+                createSignedMediaUrl(c.env, signingSecret, audioR2Key),
+              ]);
+              job = await createLipSyncJob(c.env, {
+                videoUrl: signedVideoUrl,
+                audioUrl: signedAudioUrl,
+              });
+            }
+          } else {
+            // anam: renders from the script against a pre-created avatar + voice
+            // and never fetches from us — works even on a non-public backend.
+            job = await createLipSyncJob(c.env, {
+              script,
+              idempotencyKey: callId,
+            });
+          }
+          if (job?.ok) {
+            videoJobId = job.jobId;
+            videoStatus = "generating";
+          }
+        }
+      }
+
       await c.env.DB.prepare(
         `INSERT INTO calls (
-           id, exercise_id, recipient_id, caller_name, script, audio_r2_key, status, created_at, answered_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+           id, exercise_id, recipient_id, caller_name, script, audio_r2_key,
+           call_type, video_kv_key, video_job_id, video_status, status, created_at, answered_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
       )
         .bind(
           callId,
@@ -2081,16 +2586,19 @@ app.post("/api/exercises", async (c) => {
           auth.account.name,
           script,
           audioR2Key,
+          callType,
+          videoKvKey,
+          videoJobId,
+          videoStatus,
           callStatus,
           nowMs(),
         )
         .run();
 
       callCreatedCount += 1;
-      try {
-        await sendCallPush(c.env, target.id, callId);
-      } catch (error) {
-        console.error("Call push failed", error instanceof Error ? error.message : "unknown error");
+      // A call that is still rendering rings (and pushes) once its video resolves.
+      if (videoStatus !== "generating") {
+        await notifyIncomingCall(c.env, target.id, callId);
       }
     }
 
@@ -2151,6 +2659,7 @@ app.get("/api/results/:exerciseId/live", async (c) => {
   }
 
   await materializeSimulatedOutcomes(c.env.DB, undefined, exerciseId);
+  await resolveRenderingVideoCalls(c.env, { exerciseId });
 
   const rows = await c.env.DB.prepare(
     `SELECT em.id, em.recipient_id, a.name, a.is_simulated, em.outcome,
@@ -2260,19 +2769,26 @@ app.get("/api/calls/pending", async (c) => {
   }
 
   const now = nowMs();
-  const cutoff = now - CALL_EXPIRY_MS;
 
+  // 1) Resolve renders still in flight. Calls do not ring while rendering.
+  await resolveRenderingVideoCalls(c.env, { recipientId: auth.account.id });
+
+  // 2) Expire stale ringing calls (never ones still rendering).
+  const cutoff = now - CALL_EXPIRY_MS;
   await c.env.DB.prepare(
     `UPDATE calls SET status = 'missed'
-     WHERE recipient_id = ? AND status = 'pending' AND created_at < ?`,
+     WHERE recipient_id = ? AND status = 'pending' AND created_at < ?
+       AND NOT (call_type = 'video' AND video_status = 'generating')`,
   )
     .bind(auth.account.id, cutoff)
     .run();
 
   const call = await c.env.DB.prepare(
-    `SELECT id, exercise_id, recipient_id, caller_name, script, audio_r2_key, status, created_at, answered_at
+    `SELECT id, exercise_id, recipient_id, caller_name, script, audio_r2_key,
+            call_type, video_kv_key, video_job_id, video_status, status, created_at, answered_at
      FROM calls
      WHERE recipient_id = ? AND status = 'pending' AND created_at >= ?
+       AND NOT (call_type = 'video' AND video_status = 'generating')
      ORDER BY created_at DESC
      LIMIT 1`,
   )
@@ -2297,8 +2813,12 @@ app.get("/api/calls/pending", async (c) => {
       callerInitial: call.caller_name.trim().slice(0, 1).toUpperCase() || "F",
       groupName: callGroup?.name ?? "Uni crew",
       script: call.script,
+      callType: call.call_type === "video" && call.video_kv_key ? "video" : "audio",
       hasAudio: Boolean(call.audio_r2_key),
       audioUrl: call.audio_r2_key ? `/api/calls/${call.id}/audio` : null,
+      hasVideo: Boolean(call.video_kv_key),
+      videoUrl: call.video_kv_key ? `/api/calls/${call.id}/video` : null,
+      videoStatus: call.video_status || "none",
       status: call.status,
       createdAt: call.created_at,
       expiresAt: call.created_at + CALL_EXPIRY_MS,
@@ -2428,6 +2948,68 @@ app.get("/api/calls/:id/audio", async (c) => {
     status: 200,
     headers: {
       "Content-Type": obj.contentType || "audio/mpeg",
+      "Cache-Control": "private, max-age=300",
+    },
+  });
+});
+
+app.get("/api/calls/:id/video", async (c) => {
+  const auth = await requireAuth(c);
+  if (!auth) {
+    return c.json({ error: "Authentication required" }, 401);
+  }
+
+  const callId = c.req.param("id").trim();
+  const call = await c.env.DB.prepare(
+    "SELECT id, recipient_id, video_kv_key FROM calls WHERE id = ?",
+  )
+    .bind(callId)
+    .first<{ id: string; recipient_id: string; video_kv_key: string | null }>();
+
+  if (!call) {
+    return c.json({ error: "Call not found" }, 404);
+  }
+  if (call.recipient_id !== auth.account.id) {
+    return c.json({ error: "Forbidden" }, 403);
+  }
+  if (!call.video_kv_key) {
+    return c.json({ error: "No video stored for this call" }, 404);
+  }
+
+  const obj = await getMedia(c.env.MEDIA_KV, call.video_kv_key);
+  if (!obj) {
+    return c.json({ error: "Call video missing from storage" }, 404);
+  }
+
+  return new Response(obj.data, {
+    status: 200,
+    headers: {
+      "Content-Type": obj.contentType || "video/mp4",
+      "Accept-Ranges": "bytes",
+      "Cache-Control": "private, max-age=300",
+    },
+  });
+});
+
+app.get("/api/media/public", async (c) => {
+  const kvKey = c.req.query("key")?.trim() || "";
+  const exp = c.req.query("exp")?.trim();
+  const sig = c.req.query("sig")?.trim();
+
+  const valid = await verifySignedMediaParams(c.env, kvKey, exp, sig);
+  if (!valid) {
+    return c.json({ error: "Invalid or expired media token" }, 403);
+  }
+
+  const obj = await getMedia(c.env.MEDIA_KV, kvKey);
+  if (!obj) {
+    return c.json({ error: "Media not found" }, 404);
+  }
+
+  return new Response(obj.data, {
+    status: 200,
+    headers: {
+      "Content-Type": obj.contentType || "application/octet-stream",
       "Cache-Control": "private, max-age=300",
     },
   });

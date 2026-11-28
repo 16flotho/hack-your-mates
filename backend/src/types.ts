@@ -10,6 +10,20 @@ export interface Env {
   DEMO_MODE: string;
   ELEVENLABS_API_KEY?: string;
   LLM_API_KEY?: string;
+  SYNC_API_KEY?: string;
+  MEDIA_SIGNING_SECRET?: string;
+  // Lip-sync provider selection and Replicate config (see video.ts).
+  LIPSYNC_PROVIDER?: string;
+  REPLICATE_API_TOKEN?: string;
+  REPLICATE_LIPSYNC_VERSION?: string;
+  REPLICATE_VIDEO_FIELD?: string;
+  REPLICATE_AUDIO_FIELD?: string;
+  // Anam (script-driven avatar videos; no public backend needed).
+  ANAM_API_KEY?: string;
+  ANAM_AVATAR_ID?: string;
+  ANAM_VOICE_ID?: string;
+  // Login email of the person the Anam avatar depicts; nobody else may use it.
+  ANAM_OWNER_EMAIL?: string;
   FCM_SERVICE_ACCOUNT?: string;
 }
 
@@ -74,6 +88,26 @@ export interface VoiceCloneRow {
   deleted_at: number | null;
 }
 
+export interface VideoConsentRow {
+  id: string;
+  account_id: string;
+  group_id: string;
+  consented_at: number;
+  text_version: string;
+  revoked_at: number | null;
+}
+
+export interface AvatarCloneRow {
+  id: string;
+  account_id: string;
+  provider: string;
+  sample_kv_key: string;
+  mime_type: string;
+  status: string;
+  created_at: number;
+  deleted_at: number | null;
+}
+
 export interface ExerciseRow {
   id: string;
   group_id: string;
@@ -108,6 +142,10 @@ export interface ExerciseMessageRow {
 
 export type CallStatus = "pending" | "answered" | "declined" | "missed" | "failed";
 
+export type CallType = "audio" | "video";
+
+export type VideoStatus = "none" | "generating" | "ready" | "failed";
+
 export interface CallRow {
   id: string;
   exercise_id: string;
@@ -115,6 +153,10 @@ export interface CallRow {
   caller_name: string;
   script: string;
   audio_r2_key: string | null;
+  call_type: CallType;
+  video_kv_key: string | null;
+  video_job_id: string | null;
+  video_status: VideoStatus;
   status: CallStatus;
   created_at: number;
   answered_at: number | null;

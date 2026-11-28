@@ -5,3 +5,25 @@ ELEVENLABS_API_KEY=""
 # FCM_SERVICE_ACCOUNT='{"project_id":"...","client_email":"...","private_key":"..."}'
 EMAIL_FROM_ADDRESS="it-support@northbridge-univ-verify.com"
 APP_BASE_URL="http://10.0.2.2:8787"
+SYNC_API_KEY=""
+# Secret for signed media URLs used by Sync.so lip-sync (min 16 chars).
+MEDIA_SIGNING_SECRET=""
+
+# Lip-sync provider: empty = off (own face clip + own cloned voice), "sync", "replicate" or "anam"
+LIPSYNC_PROVIDER=""
+# Replicate (https://replicate.com) config, used when LIPSYNC_PROVIDER=replicate.
+# REPLICATE_LIPSYNC_VERSION is the pinned model version id (e.g. a Wav2Lip model).
+# Field names default to Wav2Lip (face/audio); override for other models.
+REPLICATE_API_TOKEN=""
+REPLICATE_LIPSYNC_VERSION=""
+REPLICATE_VIDEO_FIELD=""
+REPLICATE_AUDIO_FIELD=""
+
+# Anam (https://anam.ai) avatar videos: set LIPSYNC_PROVIDER=anam. Script-driven,
+# so it needs NO public backend (works on localhost). Create the avatar + voice
+# once with scripts/setup-anam.mjs, then put the ids here.
+ANAM_API_KEY=""
+ANAM_AVATAR_ID=""
+ANAM_VOICE_ID=""
+# Login email of the person the avatar depicts. Required: without it Anam is not used.
+ANAM_OWNER_EMAIL=""

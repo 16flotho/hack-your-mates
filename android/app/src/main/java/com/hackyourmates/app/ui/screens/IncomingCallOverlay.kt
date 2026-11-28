@@ -1,6 +1,10 @@
 package com.hackyourmates.app.ui.screens
 
 import android.app.Activity
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -146,6 +150,11 @@ fun IncomingCallOverlay(
         label = "ringAlpha",
     )
 
+    // Video call being played: show the caller's face clip fullscreen behind the controls.
+    val isVideoPlaying = phase == IncomingCallUiPhase.PLAYING &&
+        call.callType == "video" &&
+        !callState.videoFilePath.isNullOrBlank()
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -155,6 +164,53 @@ fun IncomingCallOverlay(
                 androidx.compose.foundation.interaction.MutableInteractionSource()
             }),
     ) {
+        if (isVideoPlaying) {
+            val videoPath = callState.videoFilePath!!
+            var aspect by remember(videoPath) { mutableStateOf<Float?>(null) }
+            BoxWithConstraints(
+                modifier = Modifier.fillMaxSize().clipToBounds(),
+                contentAlignment = Alignment.Center,
+            ) {
+                // Center-crop: cover the screen whatever the clip's orientation.
+                val videoSize = aspect?.let { ratio ->
+                    if (maxWidth / maxHeight > ratio) {
+                        Modifier.requiredSize(maxWidth, maxWidth / ratio)
+                    } else {
+                        Modifier.requiredSize(maxHeight * ratio, maxHeight)
+                    }
+                } ?: Modifier.fillMaxSize()
+                AndroidView(
+                    factory = { ctx ->
+                        android.widget.VideoView(ctx).apply {
+                            setVideoPath(videoPath)
+                            setOnPreparedListener { mp ->
+                                if (mp.videoWidth > 0 && mp.videoHeight > 0) {
+                                    aspect = mp.videoWidth.toFloat() / mp.videoHeight
+                                }
+                                mp.isLooping = true
+                                // The cloned voice plays separately; the clip stays silent.
+                                mp.setVolume(0f, 0f)
+                                start()
+                            }
+                        }
+                    },
+                    modifier = videoSize,
+                )
+            }
+            // Dim top and bottom so the name and controls stay readable, face stays clear.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.Black.copy(alpha = 0.55f),
+                            0.3f to Color.Transparent,
+                            0.7f to Color.Transparent,
+                            1f to Color.Black.copy(alpha = 0.75f),
+                        ),
+                    ),
+            )
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -162,9 +218,9 @@ fun IncomingCallOverlay(
                 .padding(horizontal = 24.dp, vertical = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Spacer(Modifier.height(56.dp))
+            Spacer(Modifier.height(if (isVideoPlaying) 8.dp else 56.dp))
 
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(170.dp)) {
+            if (!isVideoPlaying) Box(contentAlignment = Alignment.Center, modifier = Modifier.size(170.dp)) {
                 if (phase == IncomingCallUiPhase.RINGING) {
                     Box(
                         modifier = Modifier
@@ -185,12 +241,12 @@ fun IncomingCallOverlay(
                 }
             }
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(if (isVideoPlaying) 0.dp else 20.dp))
             Text(
                 text = call.callerName,
                 color = Color.White,
                 fontWeight = FontWeight.Normal,
-                fontSize = 34.sp,
+                fontSize = if (isVideoPlaying) 22.sp else 34.sp,
             )
             Spacer(Modifier.height(8.dp))
             Text(
