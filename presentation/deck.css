@@ -149,7 +149,10 @@ h2 { font-size: 72px; line-height: 1.06; margin-top: 22px; }
 .icon-tile.sun { background: var(--sun-soft); color: var(--sun-text); }
 .icon-tile.navy { background: var(--blue-soft); color: var(--blue-text); }
 
-.grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 44px; margin-top: 64px; }
+.grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 44px; margin-top: 96px; }
+.grid-3 .card { padding: 44px 42px 48px; }
+.grid-3 .card h3 { font-size: 42px; margin-top: 26px; }
+.grid-3 .card p { font-size: 28px; }
 .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 40px; }
 
 /* ---- Title slide ------------------------------------------------------------ */
@@ -182,7 +185,8 @@ h2 { font-size: 72px; line-height: 1.06; margin-top: 22px; }
 
 /* ---- Demo slides ------------------------------------------------------------ */
 .demo { display: grid; gap: 48px; height: 100%; align-items: stretch; }
-.demo.one { grid-template-columns: 1fr auto; }
+.demo.one { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.demo.one .demo-head h2, .demo.one h2 { font-size: 60px; }
 .demo.two { grid-template-columns: 1fr; grid-template-rows: auto 1fr; gap: 28px; }
 .demo-head h2 { font-size: 64px; }
 .demo.two .demo-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 40px; }
@@ -208,7 +212,8 @@ h2 { font-size: 72px; line-height: 1.06; margin-top: 22px; }
   font: 700 18px/1 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink);
 }
 .phone-tag .who { display: flex; align-items: center; gap: 10px; }
-.phone-tag .serial { color: var(--muted); font-size: 15px; letter-spacing: 0.04em; text-transform: none; }
+.phone-tag .who { white-space: nowrap; }
+.phone-tag .serial { color: var(--muted); font-size: 15px; letter-spacing: 0.04em; text-transform: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .live-dot { width: 13px; height: 13px; border-radius: 50%; background: var(--line); border: 2px solid var(--ink); }
 .live-dot.live { background: #22a06b; animation: pulse 1.6s ease-in-out infinite; }
 .live-dot.reconnecting, .live-dot.connecting { background: var(--sun); }
@@ -253,7 +258,7 @@ h2 { font-size: 72px; line-height: 1.06; margin-top: 22px; }
   position: relative;
   transition: box-shadow 0.3s ease;
 }
-.demo.one .live-panel { width: 520px; }
+.demo.one .live-panel { width: 470px; }
 .live-panel[data-tone="coral"] { box-shadow: 8px 8px 0 var(--coral); }
 .live-panel[data-tone="teal"] { box-shadow: 8px 8px 0 var(--teal); }
 .live-panel[data-tone="sun"] { box-shadow: 8px 8px 0 var(--sun); }
@@ -324,3 +329,6 @@ h2 { font-size: 72px; line-height: 1.06; margin-top: 22px; }
   .slide, .slide.active { transition: opacity 0.2s ease; transform: none; }
   .sea .w1, .sea .w2, .hook-line svg, .phone.calling, .live-dot.live { animation: none; }
 }
+
+/* Keep long device names from widening the phone column. */
+.phone-tag { width: 0; min-width: 100%; }

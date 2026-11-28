@@ -128,7 +128,7 @@ const SLIDES = [
   {
     demo: true,
     kicker: "Live demo · 4",
-    title: "Learning from the email that fooled you",
+    title: "Learning from the bait",
     phones: ["B", "A"],
     steps: [
       ["2:45", "Tap the red flags in the real email"],
@@ -221,7 +221,7 @@ async function refreshDevices() {
     if (deviceFor(role)) continue;
     const taken = new Set(["A", "B"].filter((r) => r !== role).map((r) => roles[r].serial));
     const free = devices.find((d) => !taken.has(d.serial));
-    if (free && !roles[role].serial) roles[role].serial = free.serial;
+    if (free && !roles[role].serial) { roles[role].serial = free.serial; saveRoles(); }
   }
   // Start mirrors for assigned devices, stop the rest.
   const wanted = new Set(["A", "B"].map((r) => deviceFor(r)?.serial).filter(Boolean));
@@ -295,10 +295,12 @@ function mountPhones() {
     const dev = deviceFor(role);
     unit.querySelector(".role-name").textContent = `Phone ${role} · ${roles[role].label}`;
     unit.querySelector(".lp-who").textContent = `On ${roles[role].label}'s screen`;
-    unit.querySelector(".serial").textContent = dev ? dev.serial : "offline";
+    const tag = unit.querySelector(".serial");
+    tag.textContent = dev ? prettyName(dev) : "offline";
+    tag.title = dev ? dev.serial : "";
     // Size the phone from the device's aspect ratio.
     const phone = unit.querySelector(".phone");
-    const H = two ? 700 : 820;
+    const H = two ? 680 : 830;
     const ar = dev ? dev.width / dev.height : 1080 / 2400;
     phone.style.height = `${H}px`;
     phone.style.width = `${Math.round((H - 28) * ar + 28)}px`;
@@ -312,6 +314,11 @@ function mountPhones() {
     renderPanel(unit);
   });
   updatePhoneStates();
+}
+
+function prettyName(dev) {
+  if (dev.serial.startsWith("emulator-")) return dev.serial;
+  return dev.name.replace(/_/g, " ");
 }
 
 function updatePhoneStates() {

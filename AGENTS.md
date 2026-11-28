@@ -18,6 +18,7 @@ Single-context: root `GLOSSARY.md` and `docs/adr/`. See `docs/agents/domain.md`.
 - `backend/` — Cloudflare Workers TypeScript + Hono API (`hackyourmates-backend`), deployed live at `https://fish.unexcellent.com`.
 - `docs/` — Product pitch & specs (`docs/ DEMO-PITCH.md` — note leading space, `docs/UI-DIRECTION.md`, `docs/ANDROID-BUILD-PROGRESS.md`, `docs/RUNBOOK.md`).
 - `hackyourmates/` — Legacy Python web prototype; keep untouched unless explicitly asked.
+- `presentation/` — Pitch slide deck with live adb phone mirroring and on-screen explanations (`node presentation/server.mjs` → `http://localhost:4173`, see `presentation/README.md`).
 
 ---
 

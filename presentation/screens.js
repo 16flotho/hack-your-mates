@@ -312,6 +312,14 @@ export const SCREENS = [
     pkg: [/launcher/i, /nexuslauncher/i],
     bullets: ["Waiting for the next step of the demo"],
   },
+  {
+    id: "other-app",
+    tone: "navy",
+    kicker: "OTHER APP",
+    title: "Outside HackYourMates",
+    pkg: [/^(?!com\.hackyourmates\.app$)./],
+    bullets: ["Not part of the demo flow right now"],
+  },
 ];
 
 function matches(entry, text) {

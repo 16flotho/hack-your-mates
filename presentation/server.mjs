@@ -167,7 +167,7 @@ function watch(serial) {
     const dumpLoop = async () => {
       while (Date.now() < w.wantedUntil) {
         try { w.dump = await dumpScreen(serial); } catch { await sleep(1000); }
-        await sleep(300);
+        await sleep(800);
       }
     };
     const topLoop = async () => {

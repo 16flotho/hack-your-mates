@@ -145,7 +145,7 @@ export class PhoneMirror {
       }
     } finally {
       clearTimeout(idle);
-      try { reader.cancel(); } catch {}
+      reader.cancel().catch(() => {});
       try { this.decoder.close(); } catch {}
     }
   }
