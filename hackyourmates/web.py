@@ -432,6 +432,22 @@ def _reveal_result(result):
     return _layout("Exercise revealed", body)
 
 
+def _reveal_confirmation(token):
+    body = (
+        '<section class="reveal-card card"><span class="reveal-icon" aria-hidden="true">✦</span>'
+        '<p class="eyebrow">One more step</p><h1>Ready to reveal?</h1>'
+        '<p>Press the button to record that you opened this exercise and see the explanation.</p>'
+        f'<form method="post" action="/exercise/{_escape(token)}/reveal"><button class="button" type="submit">Reveal exercise</button></form>'
+        '<p class="muted">Opening this page alone does not change the exercise outcome.</p></section>'
+    )
+    return _layout("Reveal exercise", body)
+
+
+def _exercise_not_found():
+    body = '<section class="card"><h1>Exercise not found</h1><p>This link is invalid or the message was not delivered.</p></section>'
+    return _layout("Exercise not found", body)
+
+
 def make_handler(application):
     sessions = SessionStore(application)
 
@@ -529,10 +545,10 @@ def make_handler(application):
                 token = path.removeprefix("/exercise/").strip("/")
                 if token and "/" not in token:
                     try:
-                        result = application.reveal_exercise(token)
+                        application.preview_exercise_reveal(token)
                     except NotFound:
-                        return self._send_html(_layout("Exercise not found", '<section class="card"><h1>Exercise not found</h1><p>This link is invalid or the message was not delivered.</p></section>'), 404)
-                    return self._send_html(_reveal_result(result))
+                        return self._send_html(_exercise_not_found(), 404)
+                    return self._send_html(_reveal_confirmation(token))
             session = self._session()
             query = parse_qs(parts.query)
             notice = query.get("notice", [None])[0]
@@ -566,6 +582,14 @@ def make_handler(application):
                     account = application.create_account(form.get("name"), form.get("email"), form.get("password"))
                     session = sessions.create(account.id)
                     return self._redirect("/", (session.token, SESSION_SECONDS))
+                if path.startswith("/exercise/") and path.endswith("/reveal"):
+                    token = path.removeprefix("/exercise/").removesuffix("/reveal").strip("/")
+                    if token and "/" not in token:
+                        try:
+                            result = application.reveal_exercise(token)
+                        except NotFound:
+                            return self._send_html(_exercise_not_found(), 404)
+                        return self._send_html(_reveal_result(result))
                 session = self._require_session()
                 self._require_csrf(form, session)
                 if path == "/logout":

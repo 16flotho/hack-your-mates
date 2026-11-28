@@ -57,8 +57,8 @@ Configure SMTP separately to deliver mail. Keep credentials in the deployment's 
 3. A person joining must explicitly agree to receive simulated exercises. Group membership and receiving consent are stored separately.
 4. Complete the short lesson or open the group email mission. Select only consenting group members; the launcher cannot select themself.
 5. Choose immediate delivery or a future local date and time. Scheduled delivery is processed by the running server.
-6. Participants can report using the code in the email, or open its unique app reveal link. The reveal explains the fictional scenario and links to the lesson.
-7. The dashboard shows delivery states, visible outcomes, recorded XP, and earned badges. Pending recipient outcomes remain private until that person reports or opens the reveal link.
+6. Participants can report using the code in the email, or open its unique app reveal link and press **Reveal exercise**. The confirmation records an intentional open, explains the fictional scenario, and links to the lesson. A plain link fetch does not change the outcome, so email security scanners cannot award launcher points by themselves.
+7. The dashboard shows delivery states, visible outcomes, recorded XP, and earned badges. Pending recipient outcomes remain private until that person reports or confirms the reveal.
 
 ## AI-generated exercise copy
 
@@ -78,8 +78,8 @@ If the key is absent, generation times out, the API refuses, or the response fai
 
 ## Points and privacy
 
-- A recipient earns one spotting point for their first valid report before opening the reveal link.
-- The launcher earns one launcher point when a recipient opens the reveal link before reporting. Points are recorded once per recipient and exercise.
+- A recipient earns one spotting point for their first valid report before confirming the reveal.
+- The launcher earns one launcher point when a recipient confirms the reveal before reporting. Points are recorded once per recipient and exercise.
 - The email uses fictional Northbridge University branding and a unique link on this app. It does not request credentials or payment details.
 - The database contains account email addresses, consent, group descriptions, exercise copy, reporting codes, reveal tokens, and outcomes. Treat it as personal data: restrict filesystem access and protect backups.
 - Use the app only with people who have explicitly agreed to participate. Do not use real organization branding or real login pages.

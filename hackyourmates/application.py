@@ -621,11 +621,18 @@ class HackYourMates:
             updated = connection.execute("SELECT outcome FROM exercise_recipients WHERE id = ?", (row["id"],)).fetchone()
         return ReportResult(updated["outcome"], point_awarded, UNIVERSITY_LESSON["slug"])
 
+    def preview_exercise_reveal(self, reveal_token):
+        return self._exercise_reveal(reveal_token, record_click=False)
+
     def reveal_exercise(self, reveal_token):
+        return self._exercise_reveal(reveal_token, record_click=True)
+
+    def _exercise_reveal(self, reveal_token, record_click):
         token = (reveal_token or "").strip()
         now_text = _timestamp(self.clock())
         with self.database.connection() as connection:
-            connection.execute("BEGIN IMMEDIATE")
+            if record_click:
+                connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
                 "SELECT r.id, r.delivery_status, r.reported_at, r.clicked_at, r.outcome, "
                 "e.id AS exercise_id, e.group_id, e.launcher_id, launcher.display_name AS launcher_name "
@@ -635,8 +642,13 @@ class HackYourMates:
             ).fetchone()
             if row is None or row["delivery_status"] != "sent":
                 raise NotFound("Exercise not found.")
-            point_awarded = row["clicked_at"] is None and row["reported_at"] is None and row["outcome"] == "pending"
-            if row["clicked_at"] is None:
+            point_awarded = (
+                record_click
+                and row["clicked_at"] is None
+                and row["reported_at"] is None
+                and row["outcome"] == "pending"
+            )
+            if record_click and row["clicked_at"] is None:
                 connection.execute(
                     "UPDATE exercise_recipients SET clicked_at = ?, outcome = ? WHERE id = ? AND clicked_at IS NULL",
                     (now_text, "clicked" if row["outcome"] == "pending" else row["outcome"], row["id"]),

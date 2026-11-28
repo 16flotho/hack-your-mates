@@ -1,11 +1,15 @@
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+from http.client import HTTPConnection
+from http.server import ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
 
 from hackyourmates.application import HackYourMates
 from hackyourmates.content_generation import ExerciseEmailContent
 from hackyourmates.errors import AuthorizationError, ConsentRequired, InvalidInput
+from hackyourmates.web import make_handler
 
 
 class ControllableClock:
@@ -211,6 +215,61 @@ class WorkflowTests(unittest.TestCase):
         scores = {entry.name: entry for entry in self.app.group_results(launcher.id, group.id).leaderboard}
         self.assertEqual(1, scores["Fin"].launcher_points)
         self.assertEqual(0, scores["Gray"].spotting_points)
+
+    def test_previewing_a_reveal_link_does_not_record_a_click(self):
+        launcher = self.app.create_account("Lee", "lee@example.test", "launcher password long")
+        recipient = self.app.create_account("Morgan", "morgan@example.test", "recipient password long")
+        group = self.app.create_group(launcher.id, "Practice friends")
+        self.app.join_group(recipient.id, group.invite_code, consent_to_receive=True)
+        self.app.launch_exercise(launcher.id, group.id, [recipient.id])
+        token = self.email_delivery.attempted[0].reveal_url.rsplit("/", 1)[1]
+
+        preview = self.app.preview_exercise_reveal(token)
+        pending = self.app.exercises_for_launcher(launcher.id, group.id)[0]
+        scores_before_open = {entry.name: entry for entry in self.app.group_results(launcher.id, group.id).leaderboard}
+
+        self.assertEqual("Lee", preview.launcher_name)
+        self.assertEqual("pending", pending.recipients[0].outcome)
+        self.assertEqual(0, scores_before_open["Lee"].launcher_points)
+
+        self.app.reveal_exercise(token)
+        scores_after_open = {entry.name: entry for entry in self.app.group_results(launcher.id, group.id).leaderboard}
+        self.assertEqual(1, scores_after_open["Lee"].launcher_points)
+
+    def test_reveal_link_get_is_read_only_and_confirmation_post_records_the_click(self):
+        launcher = self.app.create_account("Nico", "nico@example.test", "launcher password long")
+        recipient = self.app.create_account("Oak", "oak@example.test", "recipient password long")
+        group = self.app.create_group(launcher.id, "Practice friends")
+        self.app.join_group(recipient.id, group.invite_code, consent_to_receive=True)
+        self.app.launch_exercise(launcher.id, group.id, [recipient.id])
+        token = self.email_delivery.attempted[0].reveal_url.rsplit("/", 1)[1]
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(self.app))
+        server.daemon_threads = True
+        server_thread = Thread(target=server.serve_forever, daemon=True)
+        server_thread.start()
+        try:
+            connection = HTTPConnection(*server.server_address)
+            connection.request("GET", f"/exercise/{token}")
+            preview_response = connection.getresponse()
+            preview_body = preview_response.read().decode("utf-8")
+            self.assertEqual(200, preview_response.status)
+            self.assertIn(f'action="/exercise/{token}/reveal"', preview_body)
+            self.assertNotIn("This was a simulation.", preview_body)
+            self.assertEqual("pending", self.app.exercises_for_launcher(launcher.id, group.id)[0].recipients[0].outcome)
+
+            connection.request("POST", f"/exercise/{token}/reveal", body="")
+            reveal_response = connection.getresponse()
+            reveal_body = reveal_response.read().decode("utf-8")
+            self.assertEqual(200, reveal_response.status)
+            self.assertIn("This was a simulation.", reveal_body)
+            score = next(entry for entry in self.app.group_results(launcher.id, group.id).leaderboard if entry.account_id == launcher.id)
+            self.assertEqual(1, score.launcher_points)
+            connection.close()
+        finally:
+            server.shutdown()
+            server.server_close()
+            server_thread.join(timeout=2)
 
     def test_leaderboard_and_revealed_results_do_not_spoil_pending_recipients(self):
         launcher = self.app.create_account("Harper", "harper@example.test", "launcher password long")

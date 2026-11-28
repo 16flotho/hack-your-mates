@@ -23,7 +23,7 @@ A short learning experience that helps a participant recognize and respond to a 
 An ordered collection of **Lessons** available to participants.
 
 **Spotting point**:
-A point awarded to a participant who reports an **Exercise** before clicking its link.
+A point awarded to a participant who reports an **Exercise** before confirming its reveal.
 
 **Launcher point**:
-A point awarded to an **Exercise** launcher when a recipient clicks its link without first reporting it.
+A point awarded to an **Exercise** launcher when a recipient confirms its reveal without first reporting it.
