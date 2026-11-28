@@ -66,15 +66,19 @@ afterEach(() => {
 });
 
 describe("lip-sync provider selection", () => {
-  it("defaults to sync and detects replicate / anam", () => {
-    expect(getLipSyncProvider(makeEnv({}))).toBe("sync");
+  it("is off by default and detects sync / replicate / anam", () => {
+    expect(getLipSyncProvider(makeEnv({}))).toBe("none");
+    expect(getLipSyncProvider(makeEnv({ LIPSYNC_PROVIDER: "sync" }))).toBe("sync");
     expect(getLipSyncProvider(makeEnv({ LIPSYNC_PROVIDER: "replicate" }))).toBe("replicate");
     expect(getLipSyncProvider(makeEnv({ LIPSYNC_PROVIDER: "ANAM" }))).toBe("anam");
   });
 
   it("reports configured only when the selected provider has its keys", () => {
     expect(lipSyncProviderConfigured(makeEnv({}))).toBe(false);
-    expect(lipSyncProviderConfigured(makeEnv({ SYNC_API_KEY: "sk" }))).toBe(true);
+    expect(lipSyncProviderConfigured(makeEnv({ SYNC_API_KEY: "sk" }))).toBe(false);
+    expect(
+      lipSyncProviderConfigured(makeEnv({ LIPSYNC_PROVIDER: "sync", SYNC_API_KEY: "sk" })),
+    ).toBe(true);
 
     // Replicate needs BOTH a token and a model version
     expect(
@@ -290,7 +294,7 @@ describe("Anam lip-sync provider", () => {
 describe("Sync.so lip-sync provider", () => {
   it("still posts to sync.so with x-api-key when selected", async () => {
     const calls = stubFetch(() => ({ status: 200, json: { id: "job_1", status: "PENDING" } }));
-    const res = await createLipSyncJob(makeEnv({ SYNC_API_KEY: "sk_test" }), {
+    const res = await createLipSyncJob(makeEnv({ LIPSYNC_PROVIDER: "sync", SYNC_API_KEY: "sk_test" }), {
       videoUrl: "https://host/v.mp4",
       audioUrl: "https://host/a.mp3",
     });
@@ -300,7 +304,7 @@ describe("Sync.so lip-sync provider", () => {
   });
 
   it("requires video and audio urls", async () => {
-    const res = await createLipSyncJob(makeEnv({ SYNC_API_KEY: "sk_test" }), { script: "x" });
+    const res = await createLipSyncJob(makeEnv({ LIPSYNC_PROVIDER: "sync", SYNC_API_KEY: "sk_test" }), { script: "x" });
     expect(res.ok).toBe(false);
   });
 });

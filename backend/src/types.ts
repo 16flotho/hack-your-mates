@@ -22,6 +22,8 @@ export interface Env {
   ANAM_API_KEY?: string;
   ANAM_AVATAR_ID?: string;
   ANAM_VOICE_ID?: string;
+  // Login email of the person the Anam avatar depicts; nobody else may use it.
+  ANAM_OWNER_EMAIL?: string;
   FCM_SERVICE_ACCOUNT?: string;
 }
 

@@ -1,5 +1,13 @@
 package com.hackyourmates.app.ui.screens
 
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -81,24 +89,48 @@ fun IncomingCallOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Navy),
+            .background(Navy)
+            // Swallow touches so they never reach the screen underneath.
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) awaitPointerEvent().changes.forEach { it.consume() }
+                }
+            },
     ) {
         // Fullscreen video background (video call mode)
         if (isVideoPlaying) {
             val videoPath = callState.videoFilePath!!
-            androidx.compose.ui.viewinterop.AndroidView(
-                factory = { ctx ->
-                    android.widget.VideoView(ctx).apply {
-                        setVideoPath(videoPath)
-                        setOnPreparedListener { mp ->
-                            mp.isLooping = true
-                            mp.setVolume(0f, 0f)
-                            start()
-                        }
+            var aspect by remember(videoPath) { mutableStateOf<Float?>(null) }
+            BoxWithConstraints(
+                modifier = Modifier.fillMaxSize().clipToBounds(),
+                contentAlignment = Alignment.Center,
+            ) {
+                // Center-crop: cover the screen whatever the clip's orientation.
+                val videoSize = aspect?.let { ratio ->
+                    if (maxWidth / maxHeight > ratio) {
+                        Modifier.requiredSize(maxWidth, maxWidth / ratio)
+                    } else {
+                        Modifier.requiredSize(maxHeight * ratio, maxHeight)
                     }
-                },
-                modifier = Modifier.fillMaxSize(),
-            )
+                } ?: Modifier.fillMaxSize()
+                AndroidView(
+                    factory = { ctx ->
+                        android.widget.VideoView(ctx).apply {
+                            setVideoPath(videoPath)
+                            setOnPreparedListener { mp ->
+                                if (mp.videoWidth > 0 && mp.videoHeight > 0) {
+                                    aspect = mp.videoWidth.toFloat() / mp.videoHeight
+                                }
+                                mp.isLooping = true
+                                // The cloned voice plays separately; the clip stays silent.
+                                mp.setVolume(0f, 0f)
+                                start()
+                            }
+                        }
+                    },
+                    modifier = videoSize,
+                )
+            }
             // Dark gradient overlay so controls are readable
             Box(
                 modifier = Modifier
@@ -137,7 +169,7 @@ fun IncomingCallOverlay(
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
-                    .background(White.copy(alpha = 0.08f))
+                    .background(if (isVideoPlaying) Navy.copy(alpha = 0.85f) else White.copy(alpha = 0.08f))
                     .border(1.5.dp, Mint.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
                     .padding(horizontal = 12.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -153,8 +185,18 @@ fun IncomingCallOverlay(
 
             // Caller avatar + status (hidden in fullscreen video mode; show only name)
             Column(
+                modifier = if (isVideoPlaying) {
+                    // Keep the face clear: text sits just above the hang-up button.
+                    Modifier.weight(1f).padding(bottom = 16.dp)
+                } else {
+                    Modifier
+                },
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = if (isVideoPlaying) {
+                    Arrangement.spacedBy(8.dp, Alignment.Bottom)
+                } else {
+                    Arrangement.spacedBy(14.dp)
+                },
             ) {
                 if (!isVideoPlaying) {
                     Box(contentAlignment = Alignment.Center) {
@@ -234,7 +276,7 @@ fun IncomingCallOverlay(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
-                            .background(White.copy(alpha = 0.09f))
+                            .background(if (isVideoPlaying) Navy.copy(alpha = 0.85f) else White.copy(alpha = 0.09f))
                             .border(1.5.dp, White.copy(alpha = 0.2f), RoundedCornerShape(10.dp))
                             .padding(16.dp),
                     ) {

@@ -9,7 +9,7 @@ SYNC_API_KEY=""
 # Secret for signed media URLs used by Sync.so lip-sync (min 16 chars).
 MEDIA_SIGNING_SECRET=""
 
-# Lip-sync provider: "sync" (default) or "replicate"
+# Lip-sync provider: empty = off (own face clip + own cloned voice), "sync", "replicate" or "anam"
 LIPSYNC_PROVIDER=""
 # Replicate (https://replicate.com) config, used when LIPSYNC_PROVIDER=replicate.
 # REPLICATE_LIPSYNC_VERSION is the pinned model version id (e.g. a Wav2Lip model).
@@ -25,3 +25,5 @@ REPLICATE_AUDIO_FIELD=""
 ANAM_API_KEY=""
 ANAM_AVATAR_ID=""
 ANAM_VOICE_ID=""
+# Login email of the person the avatar depicts. Required: without it Anam is not used.
+ANAM_OWNER_EMAIL=""

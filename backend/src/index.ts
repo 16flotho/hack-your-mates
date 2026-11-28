@@ -30,6 +30,7 @@ import {
   createLipSyncJob,
   downloadVideoAsset,
   getLipSyncJobStatus,
+  lipSyncAllowedFor,
   lipSyncNeedsPublicMedia,
   lipSyncProviderConfigured,
 } from "./video";
@@ -2277,6 +2278,14 @@ app.post("/api/exercises", async (c) => {
     }
   }
 
+  // A video call always speaks in the launcher's own voice, never the stock one.
+  if (wantsVideoCall && (voiceClone?.status !== "ready" || !voiceClone.voice_id)) {
+    return c.json(
+      { error: "Record your voice first: video calls only use your own cloned voice." },
+      400,
+    );
+  }
+
   // Determine recipients
   type TargetAccount = {
     id: string;
@@ -2549,7 +2558,7 @@ app.post("/api/exercises", async (c) => {
         // provider succeeds.
         videoKvKey = avatarClone.sample_kv_key;
         videoStatus = "ready";
-        if (lipSyncProviderConfigured(c.env)) {
+        if (lipSyncProviderConfigured(c.env) && lipSyncAllowedFor(c.env, auth.account.email)) {
           let job: Awaited<ReturnType<typeof createLipSyncJob>> | null = null;
           if (lipSyncNeedsPublicMedia(c.env)) {
             // sync / replicate: the provider downloads the face clip + TTS audio

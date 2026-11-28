@@ -1588,12 +1588,14 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
       vi.restoreAllMocks();
     });
 
-    async function setup() {
+    async function setup(overrides: Partial<Env> = {}) {
       const ctx = createTestEnv({
         LIPSYNC_PROVIDER: "anam",
         ANAM_API_KEY: "k",
         ANAM_AVATAR_ID: "a",
         ANAM_VOICE_ID: "v",
+        ANAM_OWNER_EMAIL: "Launcher@video.example",
+        ...overrides,
       });
       const { env } = ctx;
       const post = (path: string, body: unknown, token?: string) =>
@@ -1618,6 +1620,12 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
       form.append("video", new Blob([new Uint8Array([1, 2, 3])], { type: "video/mp4" }), "face.mp4");
       await req(env, "/api/onboarding/avatar", { method: "POST", body: form }, launcher.token);
       const me = (await (await req(env, "/api/me", {}, target.token)).json()) as { id: string };
+      const launcherMe = (await (await req(env, "/api/me", {}, launcher.token)).json()) as { id: string };
+      const setClone = (status: string) =>
+        env.DB.prepare(
+          "INSERT OR REPLACE INTO voice_clones (id, account_id, provider, voice_id, status, created_at, deleted_at) VALUES ('vc', ?, 'elevenlabs', 'own-voice', ?, 1, NULL)",
+        ).bind(launcherMe.id, status).run();
+      await setClone("ready");
       const launch = () =>
         post("/api/exercises", {
           groupId: launcher.groupId,
@@ -1635,7 +1643,7 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
         ((await (await req(env, "/api/calls/pending", {}, target.token)).json()) as {
           call: { videoStatus: string; callType: string; hasVideo: boolean } | null;
         }).call;
-      return { ...ctx, launcher, launch, consent, pending };
+      return { ...ctx, launcher, launch, consent, pending, setClone };
     }
 
     it("requires voice and face consent, and voice changes keep face consent", async () => {
@@ -1684,6 +1692,32 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
       await req(t.env, "/api/demo/reset", { method: "POST" });
       expect((await t.kvStore.list({ prefix: "call-video-cache/" })).keys).toHaveLength(0);
       expect((await t.kvStore.list({ prefix: "avatar-samples/" })).keys).toHaveLength(0);
+    });
+
+    it.each([
+      ["lip-sync is off", { LIPSYNC_PROVIDER: "" }],
+      ["only a Sync key is set", { LIPSYNC_PROVIDER: "", SYNC_API_KEY: "k" }],
+      ["the launcher is not the avatar owner", { ANAM_OWNER_EMAIL: "someone@else.example" }],
+      ["no avatar owner is configured", { ANAM_OWNER_EMAIL: "" }],
+    ])("rings at once with the own clip and own voice when %s", async (_name, overrides) => {
+      const t = await setup(overrides);
+      await t.consent(true, true);
+      const push = vi.spyOn(pushModule, "sendCallPush").mockResolvedValue(undefined);
+      const render = vi.spyOn(videoModule, "createLipSyncJob");
+      expect((await t.launch()).status).toBe(201);
+      expect(render).not.toHaveBeenCalled();
+      expect(push).toHaveBeenCalledTimes(1);
+      expect(await t.pending()).toMatchObject({ callType: "video", hasVideo: true, videoStatus: "ready" });
+      const tts = fetchCalls.filter((call) => call.url.includes("/text-to-speech/"));
+      expect(tts.length).toBeGreaterThan(0);
+      expect(tts.every((call) => call.url.includes("/text-to-speech/own-voice"))).toBe(true);
+    });
+
+    it("refuses a video call without a ready voice clone", async () => {
+      const t = await setup();
+      await t.consent(true, true);
+      await t.setClone("failed");
+      expect((await t.launch()).status).toBe(400);
     });
 
     it("rings with the raw clip when rendering fails", async () => {

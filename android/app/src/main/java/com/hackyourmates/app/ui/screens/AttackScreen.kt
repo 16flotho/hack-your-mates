@@ -218,7 +218,7 @@ fun AttackScreen(
                     ChannelOptionCard(
                         title = "Email + video call from you",
                         subtitle = if (canUseVideoCall) {
-                            "Plays an in-app video call with your face & cloned voice right before the email."
+                            "Plays your own face clip and your own cloned voice in an in-app video call right before the email."
                         } else {
                             "Requires your voice clone, a face video, and consent to use both in this group."
                         },

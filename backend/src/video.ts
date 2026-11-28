@@ -4,7 +4,7 @@ const SYNC_API_BASE_URL = "https://api.sync.so/v2";
 const REPLICATE_API_BASE_URL = "https://api.replicate.com/v1";
 const ANAM_API_BASE_URL = "https://api.anam.ai/v1";
 
-export type LipSyncProvider = "sync" | "replicate" | "anam";
+export type LipSyncProvider = "none" | "sync" | "replicate" | "anam";
 
 // Everything a provider might need to start a render. Each provider uses the
 // subset it understands:
@@ -35,23 +35,35 @@ export type VideoDownloadResult =
   | { ok: true; video: ArrayBuffer; contentType: string }
   | { ok: false; error: string };
 
-// Which lip-sync backend is selected. Defaults to Sync.so to preserve existing
-// behavior; set LIPSYNC_PROVIDER=replicate or =anam to switch.
+// Lip-sync is off unless LIPSYNC_PROVIDER opts in: video calls then play the
+// launcher's own face clip next to their cloned voice.
 export function getLipSyncProvider(env: Env): LipSyncProvider {
   switch (env.LIPSYNC_PROVIDER?.trim().toLowerCase()) {
+    case "sync":
+      return "sync";
     case "replicate":
       return "replicate";
     case "anam":
       return "anam";
     default:
-      return "sync";
+      return "none";
   }
+}
+
+// Anam renders one preconfigured avatar, so only the person it depicts may use it.
+// Without ANAM_OWNER_EMAIL nobody can.
+export function lipSyncAllowedFor(env: Env, launcherEmail: string): boolean {
+  if (getLipSyncProvider(env) !== "anam") return true;
+  const owner = env.ANAM_OWNER_EMAIL?.trim().toLowerCase();
+  return Boolean(owner) && owner === launcherEmail.trim().toLowerCase();
 }
 
 // True when the selected provider has everything it needs to start a render.
 // When false, callers skip lip-sync and fall back to the raw face clip.
 export function lipSyncProviderConfigured(env: Env): boolean {
   switch (getLipSyncProvider(env)) {
+    case "none":
+      return false;
     case "replicate":
       return Boolean(
         env.REPLICATE_API_TOKEN?.trim() && env.REPLICATE_LIPSYNC_VERSION?.trim(),
@@ -83,6 +95,8 @@ export async function createLipSyncJob(
   input: LipSyncJobInput,
 ): Promise<LipSyncCreateResult> {
   switch (getLipSyncProvider(env)) {
+    case "none":
+      return { ok: false, error: "Lip-sync is disabled" };
     case "replicate":
       return createReplicateJob(env, input);
     case "anam":
@@ -97,6 +111,8 @@ export async function getLipSyncJobStatus(
   jobId: string,
 ): Promise<LipSyncStatusResult> {
   switch (getLipSyncProvider(env)) {
+    case "none":
+      return { ok: false, error: "Lip-sync is disabled" };
     case "replicate":
       return getReplicateJobStatus(env, jobId);
     case "anam":
