@@ -53,6 +53,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -1216,14 +1217,47 @@ private fun LatestAttackGraph(members: List<GroupMemberDto>, rows: List<AttackLo
                                     val dx = to.x - from.x
                                     val dy = to.y - from.y
                                     val length = sqrt(dx * dx + dy * dy)
-                                    val ux = dx / length
-                                    val uy = dy / length
-                                    val start = Offset(from.x + ux * 20.dp.toPx(), from.y + uy * 20.dp.toPx())
-                                    val end = Offset(to.x - ux * 21.dp.toPx(), to.y - uy * 21.dp.toPx())
+                                    // Long chords (passing near the centre) bow outward so they fan apart;
+                                    // short chords to neighbours bow inward so they don't sit on the ring.
+                                    val mid = Offset((from.x + to.x) / 2, (from.y + to.y) / 2)
+                                    var nx = -dy / length
+                                    var ny = dx / length
+                                    val outward = (mid.x - center.x) * nx + (mid.y - center.y) * ny >= 0f
+                                    val midDist = sqrt((mid.x - center.x) * (mid.x - center.x) + (mid.y - center.y) * (mid.y - center.y))
+                                    val bowOutward = midDist < radius.toPx() * 0.6f
+                                    if (outward != bowOutward) {
+                                        nx = -nx
+                                        ny = -ny
+                                    }
+                                    val bend = length * 0.22f
+                                    val control = Offset(mid.x + nx * bend, mid.y + ny * bend)
+                                    // Trim both ends along the curve's tangents so the arrow stops at the avatar edge.
+                                    fun unit(a: Offset, b: Offset): Offset {
+                                        val l = sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y))
+                                        return Offset((b.x - a.x) / l, (b.y - a.y) / l)
+                                    }
+                                    val startDir = unit(from, control)
+                                    val endDir = unit(control, to)
+                                    val start = Offset(from.x + startDir.x * 20.dp.toPx(), from.y + startDir.y * 20.dp.toPx())
+                                    val end = Offset(to.x - endDir.x * 21.dp.toPx(), to.y - endDir.y * 21.dp.toPx())
+                                    val ux = endDir.x
+                                    val uy = endDir.y
                                     val color = attackOutcome(row).first
-                                    drawLine(color, start, end, strokeWidth = 3.dp.toPx())
                                     val arrowLength = 9.dp.toPx()
                                     val arrowWidth = 5.dp.toPx()
+                                    // Stop the stroke at the arrowhead's base so it doesn't poke through the tip.
+                                    val lineEnd = Offset(end.x - ux * arrowLength * 0.6f, end.y - uy * arrowLength * 0.6f)
+                                    drawPath(
+                                        Path().apply {
+                                            moveTo(start.x, start.y)
+                                            quadraticTo(control.x, control.y, lineEnd.x, lineEnd.y)
+                                        },
+                                        color,
+                                        style = androidx.compose.ui.graphics.drawscope.Stroke(
+                                            width = 3.dp.toPx(),
+                                            cap = StrokeCap.Round,
+                                        ),
+                                    )
                                     val arrow = Path().apply {
                                         moveTo(end.x, end.y)
                                         lineTo(end.x - ux * arrowLength - uy * arrowWidth, end.y - uy * arrowLength + ux * arrowWidth)
