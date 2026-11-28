@@ -24,7 +24,7 @@ import {
 } from "./elevenlabs";
 import { buildExerciseEmail, getDebriefContent, sendExerciseEmail } from "./email";
 import { buildLearnPayload, findLessonBySlug } from "./lessons";
-import { extractInterviewContext, generateCallScript, generateEmailCopy } from "./llm";
+import { extractInterviewContext, generateCallScript, generateEmailCopy, toSpeechWithPauses } from "./llm";
 import { getMedia, putMedia } from "./media";
 import { sendCallPush } from "./push";
 import type {
@@ -865,7 +865,7 @@ app.get("/api/onboarding/interview/questions", async (c) => {
         .bind(auth.account.id)
         .first<{ id: string; name: string; owner_name: string }>();
 
-  const ownerName = groupRow?.owner_name || "Paul";
+  const ownerName = groupRow?.owner_name || "Jonas";
   const questions = buildInterviewQuestions(ownerName);
 
   return c.json({
@@ -1911,15 +1911,6 @@ app.post("/api/exercises", async (c) => {
     )
     .run();
 
-  const latestInterview = await c.env.DB.prepare(
-    "SELECT context_json FROM interviews WHERE account_id = ? AND group_id = ? ORDER BY created_at DESC LIMIT 1",
-  )
-    .bind(auth.account.id, groupId)
-    .first<{ context_json: string }>();
-  const interviewCtx = latestInterview
-    ? safeJsonParse<InterviewContext | null>(latestInterview.context_json, null)
-    : null;
-  const threatContext = interviewCtx?.threat_context || "university data leak";
   const groupInfo = await c.env.DB.prepare("SELECT name, description FROM groups WHERE id = ?")
     .bind(groupId)
     .first<{ name: string; description: string }>();
@@ -1947,24 +1938,13 @@ app.post("/api/exercises", async (c) => {
     const token = generateToken(18);
     const reportCode = generateReportCode();
 
-    // Tailor copy to this group using the launcher's and the target's interview context for it.
+    // Tailor copy to this group using only the group description (never interview answers).
     let emailCopy: Awaited<ReturnType<typeof generateEmailCopy>> = null;
     if (target.is_simulated !== 1) {
-      const targetInterview = await c.env.DB.prepare(
-        "SELECT context_json FROM interviews WHERE account_id = ? AND group_id = ? ORDER BY created_at DESC LIMIT 1",
-      )
-        .bind(target.id, groupId)
-        .first<{ context_json: string }>();
-      const targetCtx = targetInterview
-        ? safeJsonParse<InterviewContext | null>(targetInterview.context_json, null)
-        : null;
       emailCopy = await generateEmailCopy(llmConfig, {
         scenario,
         groupName: groupInfo?.name ?? membership.name,
         groupDescription: groupInfo?.description ?? "",
-        launcherFirstName: firstNameOf(auth.account.name),
-        targetFirstName: firstNameOf(target.name),
-        contexts: [interviewCtx, targetCtx].filter((x): x is InterviewContext => Boolean(x)),
       });
     }
 
@@ -2041,7 +2021,7 @@ app.post("/api/exercises", async (c) => {
       const effectiveVoiceId = cloneVoiceId ?? DEFAULT_STOCK_VOICE_ID;
       const targetFirstName = firstNameOf(target.name);
       const callHash = await sha256Hex(
-        `${effectiveVoiceId}|${auth.account.name}|${targetFirstName}|${membership.name}|${scenario}|${threatContext}`,
+        `call-v2|${effectiveVoiceId}|${auth.account.name}|${targetFirstName}|${membership.name}|${scenario}|${groupInfo?.description ?? ""}`,
       );
       const callCacheKey = `call-tts-cache/${effectiveVoiceId}/${callHash}.mp3`;
       const cachedCall = await getMedia(c.env.MEDIA_KV, callCacheKey);
@@ -2063,8 +2043,8 @@ app.post("/api/exercises", async (c) => {
           {
             launcherName: auth.account.name,
             targetFirstName,
-            groupName: membership.name,
-            threatContext,
+            groupName: groupInfo?.name ?? membership.name,
+            groupDescription: groupInfo?.description ?? "",
           },
         );
 
@@ -2072,7 +2052,7 @@ app.post("/api/exercises", async (c) => {
           const tts = await synthesizeSpeech(
             c.env.ELEVENLABS_API_KEY,
             cloneVoiceId,
-            script,
+            toSpeechWithPauses(script),
           );
           if (tts.ok) {
             audioR2Key = callCacheKey;

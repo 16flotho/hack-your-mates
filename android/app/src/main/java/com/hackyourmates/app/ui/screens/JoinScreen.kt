@@ -71,7 +71,7 @@ fun JoinScreen(
     }
 
     val info = uiState.inviteInfo
-    val ownerName = info?.ownerName?.takeIf { it.isNotBlank() } ?: "Paul"
+    val ownerName = info?.ownerName?.takeIf { it.isNotBlank() } ?: "Jonas"
     val groupName = info?.groupName?.takeIf { it.isNotBlank() } ?: "Uni crew"
     val memberCount = info?.memberCount ?: 0
 
@@ -109,6 +109,7 @@ fun JoinScreen(
                                 text = "Checking invite ${inviteCode.uppercase()}",
                                 color = Navy,
                                 fontWeight = FontWeight.Bold,
+                                fontSize = 17.sp,
                             )
                         }
                     }
@@ -132,8 +133,8 @@ fun JoinScreen(
                             Text(
                                 text = uiState.inviteError,
                                 color = Muted,
-                                fontSize = 14.sp,
-                                lineHeight = 20.sp,
+                                fontSize = 16.sp,
+                                lineHeight = 22.sp,
                             )
                             Spacer(Modifier.height(16.dp))
                             SecurityButton(
@@ -159,7 +160,7 @@ fun JoinScreen(
                                 },
                                 color = Muted,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
+                                fontSize = 15.sp,
                             )
                         }
                         Spacer(Modifier.height(10.dp))
@@ -170,13 +171,6 @@ fun JoinScreen(
                             fontSize = 30.sp,
                             lineHeight = 34.sp,
                             letterSpacing = (-0.6).sp,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = "No password. Just tell the crew who you are.",
-                            color = Muted,
-                            fontSize = 15.sp,
-                            lineHeight = 21.sp,
                         )
 
                         Spacer(Modifier.height(20.dp))
@@ -213,7 +207,6 @@ fun JoinScreen(
                                 onValueChange = { phone = it },
                                 label = "Phone (optional)",
                                 placeholder = "+49 170 0000000",
-                                hint = "Only visible inside your group.",
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                             )
 
@@ -223,7 +216,7 @@ fun JoinScreen(
 
                             ConsentSwitchRow(
                                 title = "Let my mates test me",
-                                description = "People in $groupName can send you practice phishing emails. Off by default, change it anytime.",
+                                description = "Get practice phishing from $groupName.",
                                 checked = attackOptIn,
                                 onCheckedChange = { attackOptIn = it },
                                 icon = {

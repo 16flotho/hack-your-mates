@@ -70,7 +70,7 @@ fun OnboardingProgress(
                 text = OnboardingSteps.getOrElse(step - 1) { "" },
                 color = Navy,
                 fontWeight = FontWeight.Bold,
-                fontSize = 13.sp,
+                fontSize = 15.sp,
             )
         }
         Spacer(Modifier.height(8.dp))
@@ -130,15 +130,15 @@ fun ConsentSwitchRow(
                 text = title,
                 color = Navy,
                 fontWeight = FontWeight.Bold,
-                fontSize = 15.sp,
-                lineHeight = 20.sp,
+                fontSize = 17.sp,
+                lineHeight = 22.sp,
             )
             Spacer(Modifier.height(2.dp))
             Text(
                 text = description,
                 color = Muted,
-                fontSize = 13.sp,
-                lineHeight = 18.sp,
+                fontSize = 15.sp,
+                lineHeight = 21.sp,
             )
         }
         Switch(

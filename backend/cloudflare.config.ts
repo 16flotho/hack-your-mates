@@ -11,7 +11,7 @@ export default defineConfig({
 		env: {
 			APP_BASE_URL: bindings.text("https://fish.unexcellent.com"),
 			EMAIL_FROM_ADDRESS: bindings.text("it-support@fish.unexcellent.com"),
-			EMAIL_FROM_NAME: bindings.text("Northbridge University IT Services"),
+			EMAIL_FROM_NAME: bindings.text("IT Services"),
 			LLM_API_URL: bindings.text("https://llm.hackatum.check24.de/api/v1/proxy/anthropic/auto/v1/messages"),
 			LLM_MODEL: bindings.text("claude-haiku-5-5"),
 			DEMO_MODE: bindings.text("1"),

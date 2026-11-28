@@ -304,13 +304,6 @@ fun CastingAnimationScreen(
                 fontSize = 24.sp,
                 textAlign = TextAlign.Center,
             )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "Sending your exercise to consenting group members.",
-                color = Mint,
-                fontSize = 14.sp,
-                textAlign = TextAlign.Center,
-            )
             Spacer(Modifier.height(14.dp))
             TextButton(onClick = onFinished) {
                 Text(
@@ -737,14 +730,14 @@ fun FishOutcomeAnimationScreen(
                     text = headline,
                     color = Navy,
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = 26.sp,
+                    fontSize = 28.sp,
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = subtitle,
                     color = Muted,
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp,
+                    fontSize = 16.sp,
+                    lineHeight = 22.sp,
                 )
             }
         }

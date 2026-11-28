@@ -304,7 +304,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }.onSuccess { res ->
                 val info = _uiState.value.inviteInfo
                 val gid = res.groupId ?: sessionStore.activeGroupId ?: ""
-                val ownerName = res.ownerName ?: info?.ownerName ?: "Paul"
+                val ownerName = res.ownerName ?: info?.ownerName ?: "Jonas"
                 val groupName = res.groupName ?: info?.groupName ?: "Uni crew"
                 _uiState.update {
                     it.copy(
@@ -404,7 +404,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     val fallbackQuestions = if (res.questions.isNotEmpty()) {
                         res.questions
                     } else {
-                        val owner = res.ownerName.ifBlank { _uiState.value.onboardingOwnerName.ifBlank { "Paul" } }
+                        val owner = res.ownerName.ifBlank { _uiState.value.onboardingOwnerName.ifBlank { "Jonas" } }
                         listOf(
                             InterviewQuestion(
                                 id = "q1",
@@ -1002,6 +1002,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     },
                     onCompleted = {
                         IncomingCalls.finish(getApplication(), current.call.id)
+                        viewModelScope.launch {
+                        // A short silence before the line drops, like a real caller hanging up.
+                        delay(1200L)
                         _uiState.update { state ->
                             val callState = state.incomingCall ?: return@update state
                             state.copy(
@@ -1010,6 +1013,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                     waveformLevel = 0f,
                                 ),
                             )
+                        }
                         }
                     },
                     onError = { msg ->
@@ -1027,7 +1031,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }.onFailure { err ->
                 IncomingCalls.finish(getApplication(), current.call.id)
-                // Still show the live captions cleanly and transition after a short pause if audio failed
+                // Keep the call "connected" briefly, then end it if audio could not be loaded
                 _uiState.update { state ->
                     val callState = state.incomingCall ?: return@update state
                     state.copy(

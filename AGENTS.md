@@ -32,7 +32,7 @@ The native Android app talks over HTTPS directly to the Cloudflare Worker at `ht
   - Scribe STT (`scribe_v1`) for voice interview answers,
   - Instant Voice Clone (`/v1/voices/add`) after explicit user consent, and voice deletion (`DELETE /api/voice`).
 - **LLM Simulation Engine (`backend/src/llm.ts`)**: Calls the Check24 HackaTUM Anthropic proxy (`https://llm.hackatum.check24.de/api/v1/proxy/anthropic/auto/v1/messages`, model `claude-haiku-5-5`) to generate tailored phishing emails, simulated voice call scripts, and debriefs.
-- **Email Delivery (`backend/src/email.ts`)**: Sends phishing simulation emails via Cloudflare Email Service (`EMAIL` `send_email` binding) from `it-support@fish.unexcellent.com` (`Northbridge University IT Services`).
+- **Email Delivery (`backend/src/email.ts`)**: Sends phishing simulation emails via Cloudflare Email Service (`EMAIL` `send_email` binding) from `it-support@fish.unexcellent.com` (display name generated from the group description, fallback `IT Services`).
 - **Deep Links & Web Fallbacks**: Phishing links (`/exercise/:token`) and group invites (`/join/:code`) open in the Android app via `hackyourmates://` or `https://fish.unexcellent.com/...` intents (`AndroidManifest.xml`), with Worker HTML/action endpoints backing browser clicks as well.
 
 ---
@@ -96,7 +96,7 @@ $ANDROID_HOME/platform-tools/adb -s <serial> shell am start -n com.hackyourmates
 ### Dual-Phone Demo Setup
 For demos where an attacker sends a simulated email/voice call from Phone 1 and Phone 2 receives the incoming AI call or phishing link live, run two AVDs side by side:
 - `hym_pixel_api35` (usually `emulator-5554`) — e.g., Marius
-- `hym_pixel_api35_phone2` (usually `emulator-5556`) — e.g., Paul
+- `hym_pixel_api35_phone2` (usually `emulator-5556`) — e.g., Jonas (demo owner, `jonashitter@gmail.com`)
 
 ```sh
 # Check available AVDs & running devices
@@ -177,7 +177,7 @@ pnpm --dir backend exec wrangler tail hackyourmates-backend
 ```
 
 ### Seeding Demo Attack History
-`backend/scripts/seed-demo-history.mjs` fills the `Uni crew` group with five past attacks (12 days ago up to yesterday, newest one by Paul to all four friends) so the Practice tab's latest-attack graph, attack log, and ranking XP look lived-in. It only writes a D1 batch file, which you then apply; all rows use `seed-` ids and the batch replaces earlier seed rows. Re-run it after `POST /api/demo/reset` or before a demo to keep timestamps fresh.
+`backend/scripts/seed-demo-history.mjs` fills the `Uni crew` group with five past attacks (12 days ago up to yesterday, newest one by Jonas to all four friends) so the Practice tab's latest-attack graph, attack log, and ranking XP look lived-in. It only writes a D1 batch file, which you then apply; all rows use `seed-` ids and the batch replaces earlier seed rows. Re-run it after `POST /api/demo/reset` or before a demo to keep timestamps fresh.
 
 ```sh
 node backend/scripts/seed-demo-history.mjs            # prints expected ranking + batch file path

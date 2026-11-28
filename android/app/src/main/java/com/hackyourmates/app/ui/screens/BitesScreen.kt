@@ -131,9 +131,9 @@ fun BitesScreen(
                     Text(
                         text = when {
                             uiState.isLaunchingExercise || effectiveExerciseId == "launching" ->
-                                "SENDING EXERCISE..."
+                                "SENDING..."
                             live?.allFinal == true -> "FINAL RESULTS"
-                            else -> "LIVE BITES · POLLING EVERY 2S"
+                            else -> "LIVE BITES"
                         },
                         style = MonoTextStyles.Kicker,
                         color = Mint,
@@ -143,8 +143,8 @@ fun BitesScreen(
                         text = BitesFormatter.headline(hookedCount, totalCount),
                         color = White,
                         fontWeight = FontWeight.ExtraBold,
-                        fontSize = 26.sp,
-                        lineHeight = 31.sp,
+                        fontSize = 28.sp,
+                        lineHeight = 33.sp,
                     )
                     val spottedSub = BitesFormatter.spottedSubtitle(spottedCount)
                     if (spottedSub != null) {
@@ -153,7 +153,7 @@ fun BitesScreen(
                             text = spottedSub,
                             color = Mint,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp,
+                            fontSize = 17.sp,
                         )
                     }
 
@@ -178,7 +178,7 @@ fun BitesScreen(
                 // Per-friend status list
                 OffsetShadowCard(borderColor = Ink, shadowOffset = 3.dp) {
                     Text(
-                        text = "RECIPIENT STATUS",
+                        text = "TARGETS",
                         style = MonoTextStyles.Kicker,
                         color = Teal,
                     )
@@ -186,9 +186,9 @@ fun BitesScreen(
 
                     if (recipients.isEmpty()) {
                         Text(
-                            text = "Bait is in the water. Waiting for live status...",
+                            text = "Waiting for bites…",
                             color = Muted,
-                            fontSize = 14.sp,
+                            fontSize = 17.sp,
                         )
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -199,8 +199,8 @@ fun BitesScreen(
                                     else -> Color(0xFFB9C1BD)
                                 }
                                 val (pillLabel, pillKind) = when (r.outcome) {
-                                    "clicked" -> "TOOK THE BAIT" to StatusPillKind.Hooked
-                                    "reported" -> "SPOTTED IT" to StatusPillKind.Spotted
+                                    "clicked" -> "HOOKED" to StatusPillKind.Hooked
+                                    "reported" -> "SPOTTED" to StatusPillKind.Spotted
                                     else -> "WAITING" to StatusPillKind.Waiting
                                 }
 
@@ -221,25 +221,21 @@ fun BitesScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    MemberAvatar(name = r.name, size = 34.dp)
+                                    MemberAvatar(name = r.name, size = 40.dp)
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = r.name,
                                             color = Navy,
                                             fontWeight = FontWeight.Bold,
-                                            fontSize = 15.sp,
+                                            fontSize = 17.sp,
                                         )
-                                        val baseStatus = r.displayStatusText()
-                                        val callSub = if (!r.callStatus.isNullOrBlank()) {
-                                            "$baseStatus · call ${r.callStatus}"
-                                        } else {
-                                            baseStatus
+                                        if (!r.callStatus.isNullOrBlank()) {
+                                            Text(
+                                                text = "Call ${r.callStatus}",
+                                                color = Muted,
+                                                fontSize = 15.sp,
+                                            )
                                         }
-                                        Text(
-                                            text = callSub,
-                                            color = Muted,
-                                            fontSize = 12.sp,
-                                        )
                                     }
                                     StatusPill(label = pillLabel, kind = pillKind)
                                 }
@@ -249,7 +245,7 @@ fun BitesScreen(
                 }
 
                 SecurityButton(
-                    text = "Back to Practice",
+                    text = "Back",
                     onClick = onBackToPractice,
                     variant = SecurityButtonVariant.Secondary,
                     modifier = Modifier.fillMaxWidth(),

@@ -7,6 +7,7 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -43,7 +44,8 @@ object IncomingCalls {
         if (appVisible || connections.containsKey(call.id) || call.expiresAt <= System.currentTimeMillis()) return
         val telecom = context.getSystemService(TelecomManager::class.java)
         try {
-            telecom.registerPhoneAccount(PhoneAccount.builder(handle(context), "HackYourMates")
+            telecom.registerPhoneAccount(PhoneAccount.builder(handle(context), "Video call")
+                .setIcon(Icon.createWithResource(context, R.drawable.ic_call_generic))
                 .setCapabilities(PhoneAccount.CAPABILITY_SELF_MANAGED).build())
             val extras = Bundle().apply {
                 putString(EXTRA_ID, call.id)
@@ -69,7 +71,7 @@ object IncomingCalls {
         val decline = PendingIntent.getBroadcast(context, 3, Intent(context, DeclineCallReceiver::class.java).putExtra(EXTRA_ID, id), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val person = Person.Builder().setName(caller).setImportant(true).build()
         val notification = NotificationCompat.Builder(context, CHANNEL)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_call_generic)
             .setCategory(NotificationCompat.CATEGORY_CALL).setPriority(NotificationCompat.PRIORITY_MAX)
             .setOngoing(true).setTimeoutAfter(expiresAt - System.currentTimeMillis())
             .setStyle(NotificationCompat.CallStyle.forIncomingCall(person, decline, activity(true)))

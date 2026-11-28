@@ -217,14 +217,14 @@ fun AuthHomeScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(4.dp))
-            // Saved demo account: Paul owns "Uni crew" and invites friends into it.
+            // Saved demo account: Jonas owns "Uni crew" and invites friends into it.
             TextButton(
-                onClick = { onSignIn("paul@uni.example") },
+                onClick = { onSignIn("jonashitter@gmail.com") },
                 enabled = !uiState.isLoading,
                 modifier = Modifier.align(Alignment.CenterHorizontally),
             ) {
                 Text(
-                    text = "Demo: continue as Paul",
+                    text = "Demo: continue as Jonas",
                     color = Teal,
                     fontWeight = FontWeight.Bold,
                     fontSize = 14.sp,
@@ -320,7 +320,7 @@ fun ServerAndDemoToolsDialog(
                     color = Muted,
                 )
                 Text(
-                    text = "Restore Paul and the four demo friends. This removes other accounts, groups, exercises and their voice clones for everyone using this server.",
+                    text = "Restore Jonas and the four demo friends. This removes other accounts, groups, exercises and their voice clones for everyone using this server.",
                     color = Navy,
                 )
                 SecurityButton(

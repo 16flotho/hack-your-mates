@@ -455,7 +455,7 @@ data class ExerciseDetailResponse(
     val token: String = "",
     val exerciseId: String = "",
     val launcherName: String = "Sam",
-    val recipientName: String = "Paul",
+    val recipientName: String = "Jonas",
     val groupName: String = "Uni crew",
     val channels: List<String> = listOf("email", "call"),
     val channelsRaw: String = "",

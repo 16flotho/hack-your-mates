@@ -145,7 +145,7 @@ fun PhishedDebriefScreen(
                         Text(
                             text = uiState.errorMessage,
                             color = Muted,
-                            fontSize = 14.sp,
+                            fontSize = 16.sp,
                         )
                         Spacer(Modifier.height(16.dp))
                         SecurityButton(
@@ -210,9 +210,9 @@ fun PhishedDebriefScreen(
                 ) {
                     Text(
                         text = when (debrief.step) {
-                            1 -> "DEBRIEF 1 / 3 · SPOT THE RED FLAGS"
-                            2 -> "DEBRIEF 2 / 3 · WHY IT WORKED"
-                            else -> "DEBRIEF 3 / 3 · WHAT TO DO NEXT TIME"
+                            1 -> "STEP 1 / 3"
+                            2 -> "STEP 2 / 3"
+                            else -> "STEP 3 / 3"
                         },
                         style = MonoTextStyles.Kicker,
                         color = Teal,
@@ -266,15 +266,8 @@ fun PhishedDebriefScreen(
                             )
                         }
 
-                        // In-app rendered Northbridge University email
+                        // In-app rendered simulation email
                         OffsetShadowCard(borderColor = Ink, shadowOffset = 4.dp) {
-                            Text(
-                                text = "INBOX MESSAGE",
-                                style = MonoTextStyles.Pill,
-                                color = Muted,
-                            )
-                            Spacer(Modifier.height(10.dp))
-
                             regions.forEach { region ->
                                 val isFound = debrief.foundFlagIds.contains(region.id)
                                 val matchingReason = redFlags.firstOrNull { it.region == region.id }?.reason
@@ -296,9 +289,9 @@ fun PhishedDebriefScreen(
 
                         SecurityButton(
                             text = if (debrief.canAdvanceFromFlags) {
-                                "Next: Why it worked"
+                                "Next"
                             } else {
-                                "Find at least 2 red flags (${debrief.foundFlagIds.size}/2)"
+                                "Find 2 red flags (${debrief.foundFlagIds.size}/2)"
                             },
                             onClick = { onSetStep(2) },
                             enabled = debrief.canAdvanceFromFlags,
@@ -326,11 +319,6 @@ fun PhishedDebriefScreen(
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 24.sp,
                         )
-                        Text(
-                            text = "Swipe or tap through the three tricks used in this drill.",
-                            color = Muted,
-                            fontSize = 14.sp,
-                        )
 
                         HorizontalPager(
                             state = pagerState,
@@ -344,7 +332,7 @@ fun PhishedDebriefScreen(
                                 shadowOffset = 4.dp,
                             ) {
                                 Text(
-                                    text = "TRICK ${page + 1} OF ${cards.size} · ${card.trick.uppercase()}",
+                                    text = "TRICK ${page + 1} / ${cards.size}",
                                     style = MonoTextStyles.Kicker,
                                     color = Mint,
                                 )
@@ -353,15 +341,15 @@ fun PhishedDebriefScreen(
                                     text = card.title,
                                     color = White,
                                     fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 21.sp,
-                                    lineHeight = 27.sp,
+                                    fontSize = 23.sp,
+                                    lineHeight = 29.sp,
                                 )
                                 Spacer(Modifier.height(10.dp))
                                 Text(
                                     text = card.description,
                                     color = White.copy(alpha = 0.88f),
-                                    fontSize = 15.sp,
-                                    lineHeight = 22.sp,
+                                    fontSize = 17.sp,
+                                    lineHeight = 24.sp,
                                 )
                             }
                         }
@@ -391,7 +379,7 @@ fun PhishedDebriefScreen(
                         ) {
                             if (pagerState.currentPage < cards.lastIndex) {
                                 SecurityButton(
-                                    text = "Next card",
+                                    text = "Next trick",
                                     onClick = {
                                         scope.launch {
                                             pagerState.animateScrollToPage(pagerState.currentPage + 1)
@@ -402,7 +390,7 @@ fun PhishedDebriefScreen(
                                 )
                             }
                             SecurityButton(
-                                text = "Next step",
+                                text = "Continue",
                                 onClick = { onSetStep(3) },
                                 modifier = Modifier.weight(1f),
                                 trailingIcon = { ArrowRightIcon(tint = White, size = 18.dp) },
@@ -426,8 +414,8 @@ fun PhishedDebriefScreen(
                                 text = question.prompt,
                                 color = Navy,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 17.sp,
-                                lineHeight = 23.sp,
+                                fontSize = 19.sp,
+                                lineHeight = 25.sp,
                             )
                             Spacer(Modifier.height(14.dp))
 
@@ -462,8 +450,8 @@ fun PhishedDebriefScreen(
                                         text = opt,
                                         color = Ink,
                                         fontWeight = FontWeight.SemiBold,
-                                        fontSize = 14.sp,
-                                        lineHeight = 20.sp,
+                                        fontSize = 16.sp,
+                                        lineHeight = 22.sp,
                                     )
                                 }
                             }
@@ -498,8 +486,8 @@ fun PhishedDebriefScreen(
                                     text = detail?.wrapUpMessage ?: "+1 point for $launcherName. Next lesson unlocked: Calls from friends.",
                                     color = Navy,
                                     fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 18.sp,
-                                    lineHeight = 24.sp,
+                                    fontSize = 20.sp,
+                                    lineHeight = 26.sp,
                                 )
                                 Spacer(Modifier.height(14.dp))
                                 SecurityButton(
@@ -539,14 +527,14 @@ private fun TappableEmailRegion(
                 text = region.text,
                 color = if (isFound) Ink else White,
                 fontWeight = FontWeight.ExtraBold,
-                fontSize = 15.sp,
+                fontSize = 17.sp,
             )
             if (isFound && !region.targetUrl.isNullOrBlank()) {
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = "Real link: ${region.targetUrl}",
                     fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp,
+                    fontSize = 14.sp,
                     color = Coral,
                     fontWeight = FontWeight.Bold,
                 )
@@ -582,7 +570,7 @@ private fun TappableEmailRegion(
                 text = region.label.uppercase(),
                 style = MonoTextStyles.Pill,
                 color = if (isFound) Coral else Muted,
-                fontSize = 10.sp,
+                fontSize = 12.sp,
             )
             if (isFound) {
                 Row(
@@ -590,7 +578,7 @@ private fun TappableEmailRegion(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     AlertTriangleIcon(tint = Coral, size = 14.dp)
-                    Text("RED FLAG", style = MonoTextStyles.Pill, color = Coral, fontSize = 10.sp)
+                    Text("RED FLAG", style = MonoTextStyles.Pill, color = Coral, fontSize = 12.sp)
                 }
             }
         }
@@ -600,8 +588,8 @@ private fun TappableEmailRegion(
             color = Navy,
             fontFamily = if (region.kind == "sender") FontFamily.Monospace else FontFamily.SansSerif,
             fontWeight = if (region.kind == "subject" || region.kind == "urgency") FontWeight.Bold else FontWeight.Normal,
-            fontSize = if (region.kind == "sender") 13.sp else 14.sp,
-            lineHeight = 20.sp,
+            fontSize = if (region.kind == "sender") 15.sp else 16.sp,
+            lineHeight = 23.sp,
         )
         if (region.kind == "subject") {
             Spacer(Modifier.height(4.dp))
@@ -657,8 +645,8 @@ private fun defaultEmailRegions(email: DebriefEmailDto): List<EmailRegionDto> = 
 )
 
 private fun defaultRegionReason(region: EmailRegionDto): String = when (region.id) {
-    "sender" -> "The domain isn't the university's. Anyone can register a look-alike."
+    "sender" -> "The domain isn't the real sender's. Anyone can register a look-alike."
     "urgency" -> "Urgency stops you from checking."
-    "link" -> "The button doesn't go to the university site."
+    "link" -> "The button doesn't go to the official site."
     else -> "That one is normal. Keep looking."
 }

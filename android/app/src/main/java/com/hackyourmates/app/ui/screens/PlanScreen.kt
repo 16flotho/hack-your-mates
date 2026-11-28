@@ -59,12 +59,12 @@ fun PlanScreen(
 ) {
     val finish = uiState.interviewFinish
     val ctx = finish?.context
-    val threatContext = ctx?.threatContext?.ifBlank { "University data leak" } ?: "University data leak"
+    val threatContext = ctx?.threatContext?.ifBlank { "Targeted phishing" } ?: "Targeted phishing"
     val trustedSenders = ctx?.trustedSenders?.takeIf { it.isNotEmpty() }
-        ?: listOf("university", "student office", "friends")
+        ?: listOf("organisations you trust", "friends")
     val summary = ctx?.summary?.ifBlank {
-        "Focus on fake university account notices and calls in a friend's voice."
-    } ?: "Focus on fake university account notices and calls in a friend's voice."
+        "Focus on fake account notices and calls in a friend's voice."
+    } ?: "Focus on fake account notices and calls in a friend's voice."
     val recommendedChannels = ctx?.recommendedChannels ?: listOf("email")
     val channelLabel = if (recommendedChannels.contains("voice_call") || uiState.voiceConsent) {
         "Phishing emails + voice calls"

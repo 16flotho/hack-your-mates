@@ -50,7 +50,7 @@ const DEMO_PATH_LESSONS: LessonDefinition[] = [
     isDemoPath: true,
     isMission: false,
     content: [
-      "Scammers borrow a university's name and create urgency around a data leak or account notice.",
+      "Scammers borrow the name of an organisation you trust and create urgency around a data leak or account notice.",
       "A familiar logo or formal sign-off proves nothing. Always check the sender domain and where the button actually goes.",
     ],
     questions: [
@@ -58,15 +58,15 @@ const DEMO_PATH_LESSONS: LessonDefinition[] = [
         id: "mod-01-q1",
         kind: "choice",
         prompt:
-          "An email claims your university account will be suspended in 24 hours after a data leak. What is the safest next step?",
+          "An email claims your account will be suspended in 24 hours after a data leak. What is the safest next step?",
         scene: {
-          sender: "Northbridge IT <it-support@northbridge-univ-verify.com>",
-          body: "Your student account will be suspended within 24 hours. Tap Log in to re-verify.",
+          sender: "IT Support <it-support@account-verify-portal.com>",
+          body: "Your account will be suspended within 24 hours. Tap Log in to re-verify.",
         },
         options: [
           "Tap Log in right away because it mentions the real data leak.",
-          "Visit the official university website yourself or contact IT using a saved number.",
-          "Reply with your student password to keep your account active.",
+          "Visit the official website yourself or contact support using a saved number.",
+          "Reply with your password to keep your account active.",
         ],
         answers: [1],
         explanation:
@@ -76,7 +76,7 @@ const DEMO_PATH_LESSONS: LessonDefinition[] = [
         id: "mod-01-q2",
         kind: "choice",
         prompt:
-          "True or false: if an email uses your university's name and has zero spelling mistakes, it is safe to log in through its link.",
+          "True or false: if an email uses a name you trust and has zero spelling mistakes, it is safe to log in through its link.",
         scene: null,
         options: ["True", "False"],
         answers: [1],
@@ -346,11 +346,11 @@ const DEMO_CHAPTER_DEFINITIONS: ChapterDefinition[] = [
             id: "cff-q1",
             kind: "choice",
             prompt:
-              "A friend calls and sounds exactly like themselves, nudging you to log into an urgent university email right away. What is your best habit?",
+              "A friend calls and sounds exactly like themselves, nudging you to act on an urgent email right away. What is your best habit?",
             scene: null,
             options: [
               "Trust the voice and tap the link inside the email.",
-              "Visit the university site directly yourself and verify with your friend via a separate channel.",
+              "Visit the official site directly yourself and verify with your friend via a separate channel.",
             ],
             answers: [1],
             explanation:

@@ -3,8 +3,11 @@ import { deleteVoice } from "./elevenlabs";
 import { deleteMedia } from "./media";
 import type { InterviewAnswerItem } from "./types";
 
-export const DEMO_PAUL_EMAIL = "paul@uni.example";
-export const DEMO_PAUL_PASSWORD = "demo-paul";
+export const DEMO_OWNER_NAME = "Jonas";
+export const DEMO_OWNER_EMAIL = "jonashitter@gmail.com";
+export const DEMO_OWNER_PASSWORD = "demo-jonas";
+/** Earlier seed identity of the demo owner; migrated in place so existing data keeps working. */
+const LEGACY_OWNER_EMAILS = ["paul@uni.example"];
 export const DEMO_GROUP_NAME = "Uni crew";
 export const DEMO_INVITE_CODE = "UNICREW";
 
@@ -12,7 +15,7 @@ const SIMULATED_FRIENDS = [
   { id: "sim-maya", name: "Maya Lind", email: "maya@sim.hackyourmates.local" },
   { id: "sim-leo", name: "Leo Becker", email: "leo@sim.hackyourmates.local" },
   { id: "sim-nina", name: "Nina Patel", email: "nina@sim.hackyourmates.local" },
-  { id: "sim-jonas", name: "Jonas Weber", email: "jonas@sim.hackyourmates.local" },
+  { id: "sim-jonas", name: "Lukas Weber", email: "jonas@sim.hackyourmates.local" },
 ] as const;
 
 export async function ensureDemoSeeded(db: D1Database): Promise<{
@@ -21,29 +24,45 @@ export async function ensureDemoSeeded(db: D1Database): Promise<{
 }> {
   const now = nowMs();
 
-  let paul = await db
-    .prepare("SELECT id, password_hash FROM accounts WHERE email = ?")
-    .bind(DEMO_PAUL_EMAIL)
-    .first<{ id: string; password_hash: string | null }>();
+  let owner = await db
+    .prepare("SELECT id, name, password_hash FROM accounts WHERE LOWER(email) = ?")
+    .bind(DEMO_OWNER_EMAIL)
+    .first<{ id: string; name: string; password_hash: string | null }>();
+
+  if (!owner) {
+    for (const legacyEmail of LEGACY_OWNER_EMAILS) {
+      const legacy = await db
+        .prepare("SELECT id, name, password_hash FROM accounts WHERE LOWER(email) = ?")
+        .bind(legacyEmail)
+        .first<{ id: string; name: string; password_hash: string | null }>();
+      if (legacy) {
+        await db
+          .prepare("UPDATE accounts SET email = ?, name = ?, password_hash = ? WHERE id = ?")
+          .bind(DEMO_OWNER_EMAIL, DEMO_OWNER_NAME, await hashPassword(DEMO_OWNER_PASSWORD), legacy.id)
+          .run();
+        owner = { id: legacy.id, name: DEMO_OWNER_NAME, password_hash: "set" };
+        break;
+      }
+    }
+  }
 
   let paulId: string;
-  if (!paul) {
+  if (!owner) {
     paulId = "acc-paul";
-    const passwordHash = await hashPassword(DEMO_PAUL_PASSWORD);
+    const passwordHash = await hashPassword(DEMO_OWNER_PASSWORD);
     await db
       .prepare(
         `INSERT INTO accounts (id, name, email, phone, password_hash, is_simulated, created_at)
          VALUES (?, ?, ?, ?, ?, 0, ?)`,
       )
-      .bind(paulId, "Paul", DEMO_PAUL_EMAIL, "+491700000001", passwordHash, now)
+      .bind(paulId, DEMO_OWNER_NAME, DEMO_OWNER_EMAIL, "+491700000001", passwordHash, now)
       .run();
   } else {
-    paulId = paul.id;
-    if (!paul.password_hash) {
-      const passwordHash = await hashPassword(DEMO_PAUL_PASSWORD);
+    paulId = owner.id;
+    if (!owner.password_hash || owner.name !== DEMO_OWNER_NAME) {
       await db
-        .prepare("UPDATE accounts SET password_hash = ? WHERE id = ?")
-        .bind(passwordHash, paulId)
+        .prepare("UPDATE accounts SET name = ?, password_hash = COALESCE(password_hash, ?) WHERE id = ?")
+        .bind(DEMO_OWNER_NAME, await hashPassword(DEMO_OWNER_PASSWORD), paulId)
         .run();
     }
   }
@@ -64,7 +83,7 @@ export async function ensureDemoSeeded(db: D1Database): Promise<{
       .bind(
         groupId,
         DEMO_GROUP_NAME,
-        "Northbridge University friends practicing against leaked-data phishing and cloned calls.",
+        "University friends practicing against leaked-data phishing and cloned calls.",
         DEMO_INVITE_CODE,
         paulId,
         now,
@@ -128,7 +147,7 @@ export async function resetDemoState(
   elevenLabsApiKey: string | undefined,
 ): Promise<DemoResetReport> {
   // Keep only the explicitly seeded accounts, including the simulated friends.
-  const defaultEmails = [DEMO_PAUL_EMAIL, ...SIMULATED_FRIENDS.map((friend) => friend.email)];
+  const defaultEmails = [DEMO_OWNER_EMAIL, ...SIMULATED_FRIENDS.map((friend) => friend.email)];
   const placeholders = defaultEmails.map(() => "?").join(", ");
   const nonPaulAccounts = await db
     .prepare(`SELECT id FROM accounts WHERE LOWER(email) NOT IN (${placeholders})`)
@@ -137,7 +156,7 @@ export async function resetDemoState(
 
   const nonPaulIds = nonPaulAccounts.results.map((r) => r.id);
 
-  // 2. Delete remote ElevenLabs voice clones for non-Paul users
+  // 2. Delete remote ElevenLabs voice clones for non-owner users
   let deletedClones = 0;
   const activeClones = await db
     .prepare(
@@ -157,7 +176,7 @@ export async function resetDemoState(
     deletedClones += 1;
   }
 
-  // 3. Collect non-cached audio keys to remove (and cached call keys belonging to deleted non-Paul clones)
+  // 3. Collect non-cached audio keys to remove (and cached call keys belonging to deleted non-owner clones)
   const r2Keys = new Set<string>();
   const allCalls = await db
     .prepare("SELECT audio_r2_key FROM calls WHERE audio_r2_key IS NOT NULL")
@@ -216,7 +235,7 @@ export async function resetDemoState(
     db.prepare("DELETE FROM exercises"),
   ]);
 
-  // 5. Delete non-Paul real user data
+  // 5. Delete non-owner real user data
   for (const accountId of nonPaulIds) {
     await db.batch([
       db.prepare("DELETE FROM sessions WHERE account_id = ?").bind(accountId),
@@ -235,10 +254,10 @@ export async function resetDemoState(
     db.prepare("DELETE FROM groups WHERE invite_code != ?").bind(DEMO_INVITE_CODE),
   ]);
 
-  // 6. Re-seed Paul + Uni crew + 4 simulated friends
+  // 6. Re-seed the demo owner + Uni crew + 4 simulated friends
   const seeded = await ensureDemoSeeded(db);
 
-  // Ensure Paul's consent is active and clean
+  // Ensure the owner's consent is active and clean
   const now = nowMs();
   await db
     .prepare(

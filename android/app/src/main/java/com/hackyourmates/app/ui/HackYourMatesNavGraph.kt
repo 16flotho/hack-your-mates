@@ -1,5 +1,7 @@
 package com.hackyourmates.app.ui
 
+import android.app.Activity
+
 import android.net.Uri
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,6 +14,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -165,6 +168,14 @@ fun HackYourMatesAppRoot(
                 arguments = listOf(navArgument("groupId") { type = NavType.StringType }),
             ) { entry ->
                 val groupId = entry.arguments?.getString("groupId").orEmpty()
+                // Skip the summary page after the voice sample and go straight into training.
+                val finishOnboarding = {
+                    viewModel.refreshSessionAndTabs()
+                    viewModel.setTab(MainTab.LEARN)
+                    navController.navigate(Routes.MAIN_TABS) {
+                        popUpTo(0) { inclusive = true }
+                    }
+                }
                 VoiceInterviewScreen(
                     groupId = groupId,
                     uiState = uiState,
@@ -175,16 +186,12 @@ fun HackYourMatesAppRoot(
                     onStartRecording = viewModel::startRecordingAnswer,
                     onStopAndUploadRecording = {
                         viewModel.stopAndSubmitAudioAnswer(groupId) {
-                            navController.navigate(Routes.PLAN) {
-                                popUpTo(Routes.INTERVIEW) { inclusive = true }
-                            }
+                            finishOnboarding()
                         }
                     },
                     onSubmitTypedAnswer = { answerText ->
                         viewModel.submitTypedAnswer(groupId, answerText) {
-                            navController.navigate(Routes.PLAN) {
-                                popUpTo(Routes.INTERVIEW) { inclusive = true }
-                            }
+                            finishOnboarding()
                         }
                     },
                     onSetVoiceConsent = viewModel::setVoiceConsent,
@@ -375,12 +382,23 @@ fun HackYourMatesAppRoot(
         // Full-screen incoming call overlay appears above any active screen when ringing
         val activeCall = uiState.incomingCall
         if (activeCall != null) {
+            // Ending the call in any way closes the app, like a normal call screen would.
+            val callActivity = LocalContext.current as? Activity
             IncomingCallOverlay(
                 callState = activeCall,
                 onAccept = viewModel::acceptIncomingCall,
-                onDecline = viewModel::declineIncomingCall,
-                onDismissEnded = viewModel::dismissEndedCall,
-                onHome = navigateHome,
+                onDecline = {
+                    viewModel.declineIncomingCall()
+                    callActivity?.finishAndRemoveTask()
+                },
+                onHangUp = {
+                    viewModel.dismissEndedCall()
+                    callActivity?.finishAndRemoveTask()
+                },
+                onCallClosed = {
+                    viewModel.dismissEndedCall()
+                    callActivity?.finishAndRemoveTask()
+                },
             )
         }
 

@@ -23,11 +23,11 @@ import { join } from "node:path";
 
 const GROUP = "grp-unicrew";
 const NAMES = {
-  "acc-paul": "Paul",
+  "acc-paul": "Jonas",
   "sim-maya": "Maya Lind",
   "sim-leo": "Leo Becker",
   "sim-nina": "Nina Patel",
-  "sim-jonas": "Jonas Weber",
+  "sim-jonas": "Lukas Weber",
 };
 const H = 3600_000;
 const D = 24 * H;

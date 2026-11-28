@@ -279,7 +279,7 @@ fun SecurityButton(
                 text = text,
                 color = textColor,
                 fontWeight = FontWeight.ExtraBold,
-                fontSize = if (compact) 14.sp else 15.sp,
+                fontSize = if (compact) 15.sp else 17.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -350,13 +350,15 @@ fun BriefingPanel(
                 }
                 ShieldStrengthRing(percent = shieldPercent)
             }
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = description,
-                color = BriefingSubtitle,
-                fontSize = 14.sp,
-                lineHeight = 21.sp,
-            )
+            if (description.isNotBlank()) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = description,
+                    color = BriefingSubtitle,
+                    fontSize = 16.sp,
+                    lineHeight = 22.sp,
+                )
+            }
             Spacer(Modifier.height(16.dp))
             SecurityButton(
                 text = ctaLabel,
@@ -549,7 +551,7 @@ fun SecurityTextField(
             text = label,
             color = Ink,
             fontWeight = FontWeight.Bold,
-            fontSize = 14.sp,
+            fontSize = 15.sp,
         )
         Spacer(Modifier.height(6.dp))
         OutlinedTextField(
@@ -566,7 +568,7 @@ fun SecurityTextField(
             singleLine = singleLine,
             textStyle = androidx.compose.ui.text.TextStyle(
                 fontFamily = if (monospace) FontFamily.Monospace else FontFamily.SansSerif,
-                fontSize = 15.sp,
+                fontSize = 17.sp,
                 color = Ink,
                 fontWeight = if (monospace) FontWeight.Bold else FontWeight.Normal,
             ),
@@ -584,7 +586,7 @@ fun SecurityTextField(
         )
         if (!hint.isNullOrBlank()) {
             Spacer(Modifier.height(4.dp))
-            Text(text = hint, color = Muted, fontSize = 12.sp, lineHeight = 16.sp)
+            Text(text = hint, color = Muted, fontSize = 14.sp, lineHeight = 19.sp)
         }
     }
 }
@@ -625,9 +627,9 @@ fun SecurityBanner(
         Text(
             text = text,
             color = fg,
-            fontSize = 14.sp,
+            fontSize = 16.sp,
             fontWeight = FontWeight.SemiBold,
-            lineHeight = 19.sp,
+            lineHeight = 22.sp,
         )
     }
 }
@@ -697,7 +699,7 @@ fun TopSecurityBar(
                     text = accountName,
                     color = Ink,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp,
+                    fontSize = 14.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )

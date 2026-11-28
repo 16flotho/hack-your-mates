@@ -178,7 +178,7 @@ const SLIDES = [
 
 // ---- Roles & devices ----------------------------------------------------------
 const ROLE_KEY = "hym-deck-roles";
-const defaultRoles = { A: { label: "Sam", serial: "", audio: true }, B: { label: "Paul", serial: "", audio: true } };
+const defaultRoles = { A: { label: "Sam", serial: "", audio: true }, B: { label: "Jonas", serial: "", audio: true } };
 let roles = loadRoles();
 let devices = [];
 const mirrors = new Map(); // serial -> PhoneMirror

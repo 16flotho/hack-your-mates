@@ -72,7 +72,7 @@ fun LessonScreen(
     val code = module?.code ?: "MOD 01"
     val title = module?.title ?: "Spot the phishing email"
     val takeaways = module?.content?.takeIf { it.isNotEmpty() } ?: listOf(
-        "Scammers borrow a university's name and create urgency around an account suspension or data leak.",
+        "Scammers borrow the name of an organisation you trust and create urgency around an account suspension or data leak.",
         "Always check the sender's actual domain and navigate to the official site yourself instead of tapping an email button.",
     )
     val questions = module?.questions?.takeIf { it.isNotEmpty() } ?: fallbackQuestions()
@@ -110,7 +110,7 @@ fun LessonScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "$code · TRAINING MODULE",
+                        text = code,
                         style = MonoTextStyles.Kicker,
                         color = Teal,
                     )
@@ -124,8 +124,8 @@ fun LessonScreen(
                     text = title,
                     color = Navy,
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = 26.sp,
-                    lineHeight = 30.sp,
+                    fontSize = 28.sp,
+                    lineHeight = 33.sp,
                 )
 
                 // Lesson takeaway card
@@ -141,8 +141,8 @@ fun LessonScreen(
                         Text(
                             text = line,
                             color = Ink,
-                            fontSize = 15.sp,
-                            lineHeight = 22.sp,
+                            fontSize = 17.sp,
+                            lineHeight = 25.sp,
                         )
                     }
                 }
@@ -155,7 +155,7 @@ fun LessonScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "QUICK CHECK (${questions.size} QUESTIONS)",
+                            text = "QUICK CHECK",
                             style = MonoTextStyles.Kicker,
                             color = Teal,
                         )
@@ -222,8 +222,8 @@ fun LessonScreen(
                                     text = q.prompt,
                                     color = Navy,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp,
-                                    lineHeight = 21.sp,
+                                    fontSize = 17.sp,
+                                    lineHeight = 23.sp,
                                 )
                             }
 
@@ -252,8 +252,8 @@ fun LessonScreen(
                                         text = q.sceneBody,
                                         color = Navy,
                                         fontFamily = FontFamily.Monospace,
-                                        fontSize = 13.sp,
-                                        lineHeight = 19.sp,
+                                        fontSize = 15.sp,
+                                        lineHeight = 21.sp,
                                         modifier = Modifier.padding(10.dp),
                                     )
                                 }
@@ -262,7 +262,7 @@ fun LessonScreen(
                             Spacer(Modifier.height(10.dp))
 
                             if (q.kind == "spot") {
-                                Text(text = "Select all that apply", color = Muted, fontSize = 13.sp)
+                                Text(text = "Select all that apply", color = Muted, fontSize = 15.sp)
                             }
 
                             q.options.forEachIndexed { oIdx, option ->
@@ -299,8 +299,8 @@ fun LessonScreen(
                                         text = option,
                                         color = Ink,
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        fontSize = 14.sp,
-                                        lineHeight = 19.sp,
+                                        fontSize = 16.sp,
+                                        lineHeight = 22.sp,
                                     )
                                 }
                             }
@@ -319,9 +319,9 @@ fun LessonScreen(
                                     Text(
                                         text = q.explanation,
                                         color = if (isCorrect) TealDark else ErrorText,
-                                        fontSize = 13.sp,
+                                        fontSize = 15.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        lineHeight = 18.sp,
+                                        lineHeight = 21.sp,
                                     )
                                 }
                             }
@@ -337,9 +337,9 @@ fun LessonScreen(
                     val allCorrect = allAnswered && correctCount == questions.size
                     if (allAnswered && !allCorrect) {
                         Text(
-                            text = "Not quite — fix any highlighted answer above before securing this module.",
+                            text = "Fix the red answers first.",
                             color = ErrorText,
-                            fontSize = 13.sp,
+                            fontSize = 16.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Spacer(Modifier.height(10.dp))
@@ -347,9 +347,9 @@ fun LessonScreen(
                     val orderedAnswers = questions.indices.map { selectedOptions[it]?.firstOrNull() ?: -1 }
                     SecurityButton(
                         text = if (uiState.isLoading) {
-                            "Securing module..."
+                            "Saving..."
                         } else {
-                            "Module secured. Back to training"
+                            "Done"
                         },
                         onClick = {
                             submitted = true
@@ -369,10 +369,10 @@ private fun fallbackQuestions(): List<LessonQuestion> = listOf(
     LessonQuestion(
         id = "q1",
         kind = "choice",
-        prompt = "An email says your university account will be suspended in 24 hours unless you tap Log in. What is safest?",
+        prompt = "An email says your account will be suspended in 24 hours unless you tap Log in. What is safest?",
         options = listOf(
             "Tap the button right away so you don't lose access.",
-            "Open your browser, type the official university address yourself, and check there.",
+            "Open your browser, type the official address yourself, and check there.",
             "Reply with your password to confirm.",
         ),
         answers = listOf(1),
@@ -383,10 +383,10 @@ private fun fallbackQuestions(): List<LessonQuestion> = listOf(
         kind = "choice",
         prompt = "Which sender address looks like a look-alike domain?",
         options = listOf(
-            "it-support@northbridge.edu",
-            "it-support@northbridge-univ-verify.com",
+            "it-support@example.com",
+            "it-support@example-account-verify.com",
         ),
         answers = listOf(1),
-        explanation = "Anyone can register northbridge-univ-verify.com. Always check the domain after the @ sign.",
+        explanation = "Anyone can register example-account-verify.com. Always check the domain after the @ sign.",
     ),
 )

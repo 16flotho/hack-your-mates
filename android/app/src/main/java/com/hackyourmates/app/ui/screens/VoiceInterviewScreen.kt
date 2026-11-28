@@ -384,34 +384,6 @@ fun VoiceInterviewScreen(
                     }
                 }
 
-                if (!uiState.lastTranscript.isNullOrBlank()) {
-                    Spacer(Modifier.height(22.dp))
-                    Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-                        Box(
-                            Modifier
-                                .width(3.dp)
-                                .fillMaxHeight()
-                                .background(Teal),
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                text = "You said",
-                                color = Muted,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp,
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = "\u201C${uiState.lastTranscript}\u201D",
-                                color = Navy,
-                                fontSize = 14.sp,
-                                lineHeight = 20.sp,
-                            )
-                        }
-                    }
-                }
-
                 Spacer(Modifier.height(12.dp))
                 TextButton(
                     onClick = { showTypedFallback = !showTypedFallback },

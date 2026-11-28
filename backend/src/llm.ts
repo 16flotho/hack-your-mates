@@ -178,13 +178,37 @@ export interface CallScriptParams {
   launcherName: string;
   targetFirstName: string;
   groupName: string;
-  threatContext: string;
+  /** The only source of scenario context: what the group creator wrote about the group. */
+  groupDescription: string;
 }
 
 export function deterministicCallScript(params: CallScriptParams): string {
   const launcher = firstNameOf(params.launcherName);
   const target = firstNameOf(params.targetFirstName);
-  return `Hey ${target}, it's ${launcher}. Did you get that email from the uni as well, about re-verifying our accounts? Can you check yours?`;
+  return `Hey ${target}, it's ${launcher}. Um... quick one. Did you also get that email about re-verifying your account? They want it done today, apparently. Can you just check yours? Oh, sorry, my bus is here, I've gotta run. Talk later, bye!`;
+}
+
+/** Hard cap for the spoken call line, generous enough for fillers and a goodbye. */
+const CALL_SCRIPT_MAX_WORDS = 60;
+
+/** Removes ElevenLabs SSML-style break tags so the script can be stored or shown as plain text. */
+export function stripSpeechTags(script: string): string {
+  return script.replace(/<break[^>]*\/?>/gi, " ").replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Turns a plain spoken line into TTS input with short natural pauses: a beat before the
+ * closing goodbye and a trailing silence so the hang-up never feels abrupt.
+ */
+export function toSpeechWithPauses(script: string): string {
+  const plain = stripSpeechTags(script);
+  const sentences = plain.match(/[^.!?]+[.!?]+|[^.!?]+$/g)?.map((s) => s.trim()).filter(Boolean) ?? [plain];
+  if (sentences.length < 2) {
+    return `${plain} <break time="1.2s" />`;
+  }
+  const closing = sentences.slice(-2).join(" ");
+  const body = sentences.slice(0, -2).join(" ");
+  return `${body ? `${body} <break time="0.6s" /> ` : ""}${closing} <break time="1.2s" />`;
 }
 
 export async function generateCallScript(
@@ -194,25 +218,30 @@ export async function generateCallScript(
   const fallback = deterministicCallScript(params);
   const launcher = firstNameOf(params.launcherName);
   const target = firstNameOf(params.targetFirstName);
+  const description = params.groupDescription.trim();
 
   const prompt = [
-    "Write ONE short, natural, casual spoken phone-call line for a consented phishing-awareness simulation.",
+    "Write a short, natural, casual phone call monologue for a consented phishing-awareness simulation between friends.",
+    "It must sound like a real person on a quick call, not a script: contractions, one or two light fillers (um, uh, like), and an ellipsis (...) for a natural hesitation.",
     "Strict requirements:",
-    `- Addressed to friend ${target} from ${launcher}`,
-    "- Must be at most 25 words total",
-    "- Mentions getting the urgent email from the university about re-verifying student accounts",
-    "- Output ONLY the spoken line with no quotation marks, no stage directions, and no markdown.",
-    `Context: ${params.threatContext} (group: ${params.groupName})`,
+    `- ${launcher} is calling friend ${target}; open casually with the friend's name`,
+    `- At most ${CALL_SCRIPT_MAX_WORDS - 10} words total, 4 to 6 short sentences`,
+    "- Mentions getting an urgent email asking to re-verify an account or log in, from an organisation that plausibly fits the group description below, and asks the friend to check theirs",
+    "- End with a believable everyday excuse to hang up quickly (e.g. train arriving, lecture starting, battery dying, someone at the door) and a short goodbye",
+    "- Use ONLY the group name and description below as context; if the description is empty, keep it generic. Never invent other personal facts.",
+    "- Output ONLY the spoken words with no quotation marks, no stage directions, no speaker labels, and no markdown.",
+    `Group: ${params.groupName}`,
+    `Group description: ${description || "(none)"}`,
   ].join("\n");
 
-  const raw = await callAnthropicProxy(config, prompt, 128);
+  const raw = await callAnthropicProxy(config, prompt, 220);
   if (!raw) {
     return fallback;
   }
 
-  const cleaned = raw.replace(/^["'“”]+|["'“”]+$/g, "").replace(/\s+/g, " ").trim();
+  const cleaned = stripSpeechTags(raw.replace(/^["'“”]+|["'“”]+$/g, "")).replace(/[*_#]/g, "").trim();
   const wordCount = cleaned.split(/\s+/).filter(Boolean).length;
-  if (!cleaned || wordCount === 0 || wordCount > 25) {
+  if (!cleaned || wordCount === 0 || wordCount > CALL_SCRIPT_MAX_WORDS) {
     return fallback;
   }
   return cleaned;
@@ -221,47 +250,44 @@ export async function generateCallScript(
 export interface EmailCopyParams {
   scenario: string;
   groupName: string;
+  /** The only source of scenario context: what the group creator wrote about the group. */
   groupDescription: string;
-  launcherFirstName: string;
-  targetFirstName: string;
-  contexts: InterviewContext[];
 }
 
 export interface EmailCopy {
   subject: string;
   intro: string;
   urgency: string;
+  senderName: string;
 }
 
 /**
- * Tailors the (consented, in-group) simulation email copy to the group using interview context.
- * Returns null on any failure so callers fall back to the static template.
+ * Tailors the (consented, in-group) simulation email copy using only the group's description.
+ * Returns null when there is no description or on any failure, so callers fall back to the generic template.
  */
 export async function generateEmailCopy(
   config: LlmConfig,
   params: EmailCopyParams,
 ): Promise<EmailCopy | null> {
-  const facts = params.contexts
-    .flatMap((c) => [c.threat_context, c.group_context ?? "", ...(c.pretext_details ?? [])])
-    .filter((f): f is string => typeof f === "string")
-    .map((f) => f.trim())
-    .filter(Boolean);
-  if (facts.length === 0 && !params.groupDescription.trim()) {
+  const description = params.groupDescription.trim();
+  if (!description) {
     return null;
   }
 
   const prompt = [
     "Write the copy for ONE clearly consented phishing-awareness training email (a simulation sent between friends in a training group).",
-    "Make it feel specific to this group by weaving in the group facts below, while keeping it a believable but fake phishing pretext with the usual red flags (urgency, request to log in).",
+    "Make it feel specific to this group using ONLY the group name and description below, while keeping it a believable but fake phishing pretext with the usual red flags (urgency, request to log in).",
+    "Do not use or invent any other facts about the members.",
     "Respond ONLY with valid JSON having keys:",
+    '- "senderName": display name of the fake sending organisation/department that fits the group, max 50 chars',
     '- "subject": max 80 chars',
     '- "intro": 1-2 sentences, max 45 words, plain text, no greetings, no links',
     '- "urgency": 1 sentence, max 25 words, with a 24-hour deadline',
-    "Do not invent real organisations, do not include URLs, names of real brands, or personal data beyond the facts given.",
+    "Do not include URLs, email addresses, or personal data.",
     "",
     `Scenario: ${params.scenario}`,
-    `Group: ${params.groupName}${params.groupDescription ? ` (${params.groupDescription})` : ""}`,
-    `Facts from group members' onboarding interviews:\n- ${facts.join("\n- ") || "none"}`,
+    `Group: ${params.groupName}`,
+    `Group description: ${description}`,
   ].join("\n");
 
   const raw = await callAnthropicProxy(config, prompt, 400);
@@ -273,13 +299,14 @@ export async function generateEmailCopy(
     const subject = typeof parsed.subject === "string" ? parsed.subject.trim() : "";
     const intro = typeof parsed.intro === "string" ? parsed.intro.trim() : "";
     const urgency = typeof parsed.urgency === "string" ? parsed.urgency.trim() : "";
+    const senderName = typeof parsed.senderName === "string" ? parsed.senderName.trim() : "";
     if (!subject || !intro || !urgency || subject.length > 100 || intro.length > 400 || urgency.length > 200) {
       return null;
     }
-    if (/https?:\/\//i.test(subject + intro + urgency)) {
+    if (/https?:\/\/|@/i.test(subject + intro + urgency + senderName)) {
       return null;
     }
-    return { subject, intro, urgency };
+    return { subject, intro, urgency, senderName: senderName.length <= 60 ? senderName : "" };
   } catch {
     return null;
   }

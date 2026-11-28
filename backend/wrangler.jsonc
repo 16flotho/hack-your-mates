@@ -31,7 +31,7 @@
   "vars": {
     "APP_BASE_URL": "https://fish.unexcellent.com",
     "EMAIL_FROM_ADDRESS": "it-support@fish.unexcellent.com",
-    "EMAIL_FROM_NAME": "Northbridge University IT Services",
+    "EMAIL_FROM_NAME": "IT Services",
     "LLM_API_URL": "https://llm.hackatum.check24.de/api/v1/proxy/anthropic/auto/v1/messages",
     "LLM_MODEL": "claude-haiku-5-5",
     "DEMO_MODE": "1"

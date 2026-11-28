@@ -12,27 +12,27 @@ export const RESTORED_CHAPTERS: ChapterDefinition[] = [
       {
         "slug": "university-link",
         "code": "CH 1.1",
-        "title": "Check an urgent university message",
+        "title": "Check an urgent account message",
         "subtitle": "",
         "icon": "mail",
         "chapterSlug": "spot-the-bait",
         "isDemoPath": false,
         "isMission": false,
         "content": [
-          "Scammers often borrow a university's name and create urgency around a grant, tuition credit, or account notice.",
+          "Scammers often borrow the name of an organisation you trust and create urgency around a refund, a payment, or an account notice.",
           "A familiar logo does not prove who sent a message. Check the sender address and the destination of a link before opening it.",
-          "When a message asks you to act quickly, go to the university website using a saved address or contact the office through a number you already trust."
+          "When a message asks you to act quickly, go to the organisation's website using a saved address or contact it through a number you already trust."
         ],
         "questions": [
           {
             "id": "university-link-q1",
             "kind": "choice",
-            "prompt": "A message promises a tuition credit and says you must act today. What is the safest next step?",
+            "prompt": "A message promises a refund and says you must act today. What is the safest next step?",
             "scene": null,
             "options": [
-              "Open the link in the message because it uses the university logo.",
-              "Visit the official university site yourself or contact its office using known details.",
-              "Reply with your student password to confirm your account."
+              "Open the link in the message because it uses the familiar logo.",
+              "Visit the official site yourself or contact the organisation using known details.",
+              "Reply with your password to confirm your account."
             ],
             "answers": [
               1
@@ -44,14 +44,14 @@ export const RESTORED_CHAPTERS: ChapterDefinition[] = [
             "kind": "spot",
             "prompt": "Which parts of this email are red flags?",
             "scene": {
-              "sender": "Email · bursar@uni-finance-office.example",
-              "body": "Subject: Tuition credit expires today\nDear Student,\nYou have 3 hours left to claim your credit: uni-tuition-credit.example/claim\nBursar's Office"
+              "sender": "Email · billing@account-refund-office.example",
+              "body": "Subject: Your refund expires today\nDear Customer,\nYou have 3 hours left to claim your refund: account-refund-claim.example/claim\nBilling Team"
             },
             "options": [
               "It says the offer expires in 3 hours.",
-              "It addresses you as \"Dear Student\".",
-              "The link goes to uni-tuition-credit.example.",
-              "It is signed by the Bursar's Office."
+              "It addresses you as \"Dear Customer\".",
+              "The link goes to account-refund-claim.example.",
+              "It is signed by the Billing Team."
             ],
             "answers": [
               0,
@@ -63,7 +63,7 @@ export const RESTORED_CHAPTERS: ChapterDefinition[] = [
           {
             "id": "university-link-q3",
             "kind": "choice",
-            "prompt": "True or false: if an email shows the correct university logo, it is safe to enter your login.",
+            "prompt": "True or false: if an email shows the correct logo of an organisation you know, it is safe to enter your login.",
             "scene": null,
             "options": [
               "True",
@@ -288,7 +288,7 @@ export const RESTORED_CHAPTERS: ChapterDefinition[] = [
           {
             "id": "spot-the-bait-review-q1",
             "kind": "choice",
-            "prompt": "True or false: if an email shows the correct university logo, it is safe to enter your login.",
+            "prompt": "True or false: if an email shows the correct logo of an organisation you know, it is safe to enter your login.",
             "scene": null,
             "options": [
               "True",
@@ -697,14 +697,14 @@ export const RESTORED_CHAPTERS: ChapterDefinition[] = [
             "kind": "spot",
             "prompt": "Which parts of this email are red flags?",
             "scene": {
-              "sender": "Email · bursar@uni-finance-office.example",
-              "body": "Subject: Tuition credit expires today\nDear Student,\nYou have 3 hours left to claim your credit: uni-tuition-credit.example/claim\nBursar's Office"
+              "sender": "Email · billing@account-refund-office.example",
+              "body": "Subject: Your refund expires today\nDear Customer,\nYou have 3 hours left to claim your refund: account-refund-claim.example/claim\nBilling Team"
             },
             "options": [
               "It says the offer expires in 3 hours.",
-              "It addresses you as \"Dear Student\".",
-              "The link goes to uni-tuition-credit.example.",
-              "It is signed by the Bursar's Office."
+              "It addresses you as \"Dear Customer\".",
+              "The link goes to account-refund-claim.example.",
+              "It is signed by the Billing Team."
             ],
             "answers": [
               0,

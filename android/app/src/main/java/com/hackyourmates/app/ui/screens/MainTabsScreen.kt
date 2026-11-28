@@ -318,8 +318,9 @@ private fun LearnTabContent(
             verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
         ) {
             Text(
-                text = if (uiState.isLoadingLearn) "Loading your lessons…" else "Couldn't load your lessons. Check your connection and try again.",
+                text = if (uiState.isLoadingLearn) "Loading lessons…" else "Couldn't load lessons.",
                 color = Ink,
+                fontSize = 17.sp,
             )
             if (!uiState.isLoadingLearn) {
                 SecurityButton(text = "Try again", onClick = onRetryLearn)
@@ -352,7 +353,7 @@ private fun LearnTabContent(
             SecurityBanner(text = uiState.bannerMessage)
         }
         if (uiState.learnLoadError) {
-            SecurityBanner(text = "Couldn't refresh lessons. Showing the last loaded progress.")
+            SecurityBanner(text = "Couldn't refresh lessons.")
             SecurityButton(text = "Try again", onClick = onRetryLearn)
         }
 
@@ -399,7 +400,7 @@ private fun LearnTabContent(
         BriefingPanel(
             kicker = "SECURITY BRIEFING",
             title = "Train your scam radar",
-            description = "Complete short training modules to unlock group simulations and build your shield strength.",
+            description = "",
             ctaLabel = ctaText,
             shieldPercent = shieldPercent,
             onCtaClick = {
@@ -472,13 +473,13 @@ private fun LearnTabContent(
                                     text = badge.title,
                                     color = if (badge.earned) Navy else Muted,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 14.sp,
+                                    fontSize = 16.sp,
                                 )
                                 Text(
                                     text = badge.description,
                                     color = if (badge.earned) Teal else Muted,
                                     fontWeight = if (badge.earned) FontWeight.Bold else FontWeight.Normal,
-                                    fontSize = 12.sp,
+                                    fontSize = 14.sp,
                                 )
                             }
                         }
@@ -516,7 +517,7 @@ private fun StatStripCell(
                 text = value,
                 color = Navy,
                 fontWeight = FontWeight.ExtraBold,
-                fontSize = 20.sp,
+                fontSize = 22.sp,
             )
         }
     }
@@ -600,7 +601,7 @@ private fun ModuleGridCard(
                     text = if (isMission) "MISSION" else "LESSON",
                     style = MonoTextStyles.Pill,
                     color = if (isMission) White else Muted,
-                    fontSize = 10.sp,
+                    fontSize = 11.sp,
                 )
             }
         }
@@ -629,8 +630,8 @@ private fun ModuleGridCard(
             text = module.title,
             color = if (module.locked) Muted else Navy,
             fontWeight = FontWeight.ExtraBold,
-            fontSize = 14.sp,
-            lineHeight = 18.sp,
+            fontSize = 16.sp,
+            lineHeight = 20.sp,
             minLines = 2,
         )
 
@@ -699,7 +700,7 @@ private fun CollapsibleChapterSection(
                     text = chapter.title,
                     color = Navy,
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = 16.sp,
+                    fontSize = 18.sp,
                 )
                 Text(
                     text = "${chapter.securedCount} / ${chapter.totalCount} secured",
@@ -803,7 +804,7 @@ private fun PracticeTabContent(
                         text = group.name,
                         color = if (selected) White else Ink,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp,
+                        fontSize = 16.sp,
                     )
                 }
             }
@@ -825,7 +826,7 @@ private fun PracticeTabContent(
                     text = "+ New group",
                     color = Muted,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
+                    fontSize = 16.sp,
                 )
             }
         }
@@ -850,9 +851,9 @@ private fun PracticeTabContent(
                     Text("No group selected", color = Navy, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "Create a group or join with an invite code to practice with friends.",
+                        text = "Create one or join with a code.",
                         color = Muted,
-                        fontSize = 14.sp,
+                        fontSize = 16.sp,
                     )
                     Spacer(Modifier.height(14.dp))
                     SecurityButton(
@@ -893,7 +894,7 @@ private fun PracticeTabContent(
                     Text(
                         text = "$memberCount members · $receivingCount receiving",
                         color = Muted,
-                        fontSize = 13.sp,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
@@ -961,15 +962,10 @@ private fun PracticeTabContent(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "You are not receiving practice attacks",
+                            text = "You're not receiving attacks",
                             color = Navy,
                             fontWeight = FontWeight.ExtraBold,
-                            fontSize = 14.sp,
-                        )
-                        Text(
-                            text = "Opt in so friends in ${activeGroup.name} can include you in drills.",
-                            color = SunDarkText,
-                            fontSize = 12.sp,
+                            fontSize = 16.sp,
                         )
                     }
                     SecurityButton(
@@ -1003,20 +999,13 @@ private fun PracticeTabContent(
                     ) {
                         TargetIcon(tint = Coral, size = 24.dp)
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Launch an attack",
-                            color = White,
-                            fontWeight = FontWeight.Black,
-                            fontSize = 20.sp,
-                        )
-                        Text(
-                            text = "Pick a bait, choose consenting friends, and watch the bites.",
-                            color = AttackSubtext,
-                            fontSize = 13.sp,
-                            lineHeight = 18.sp,
-                        )
-                    }
+                    Text(
+                        text = "Launch an attack",
+                        color = White,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 22.sp,
+                        modifier = Modifier.weight(1f),
+                    )
                     ArrowRightIcon(tint = White, size = 20.dp)
                 }
             }
@@ -1033,28 +1022,25 @@ private fun PracticeTabContent(
                         text = "Latest attack",
                         color = Navy,
                         fontWeight = FontWeight.ExtraBold,
-                        fontSize = 18.sp,
+                        fontSize = 20.sp,
                     )
+                    if (latestRows.firstOrNull()?.isTestRun == true) {
+                        Text("· Test run", color = Muted, fontSize = 15.sp)
+                    }
                 }
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(8.dp))
                 if (latestRows.isEmpty()) {
                     Text(
-                        text = "No visible attacks yet in ${activeGroup.name}. Launch one above to test your group.",
+                        text = "No attacks yet.",
                         color = Muted,
-                        fontSize = 14.sp,
-                    )
-                } else {
-                    Text(
-                        text = if (latestRows.first().isTestRun) "Latest visible attack · Test run" else "Latest visible attack",
-                        color = Muted,
-                        fontSize = 12.sp,
+                        fontSize = 16.sp,
                     )
                 }
                 if (members.isNotEmpty()) LatestAttackGraph(members, latestRows)
                 val latest = latestRows.firstOrNull()
                 if (latest != null && (latest.isLauncher || latest.launcherId == uiState.user?.id) && !latest.isTestRun) {
                     TextButton(onClick = { onOpenBites(latest.exerciseId) }) {
-                        Text("View live bites", color = Teal, fontWeight = FontWeight.Bold)
+                        Text("View live bites", color = Teal, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     }
                 }
             }
@@ -1066,11 +1052,11 @@ private fun PracticeTabContent(
                     text = "Ranking",
                     color = Navy,
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = 18.sp,
+                    fontSize = 20.sp,
                 )
                 Spacer(Modifier.height(10.dp))
                 if (ranking.isEmpty()) {
-                    Text("No points recorded yet.", color = Muted, fontSize = 14.sp)
+                    Text("No points yet.", color = Muted, fontSize = 16.sp)
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         ranking.forEachIndexed { index, row ->
@@ -1099,7 +1085,7 @@ private fun PracticeTabContent(
                                             text = row.name,
                                             color = Navy,
                                             fontWeight = FontWeight.Bold,
-                                            fontSize = 15.sp,
+                                            fontSize = 17.sp,
                                         )
                                         if (isMe) {
                                             Box(
@@ -1120,14 +1106,14 @@ private fun PracticeTabContent(
                                     Text(
                                         text = "${row.displaySpotted} spotted · ${row.launcherPoints} landed",
                                         color = Muted,
-                                        fontSize = 12.sp,
+                                        fontSize = 14.sp,
                                     )
                                 }
                                 Text(
                                     text = "${row.displayXp} XP",
                                     color = Navy,
                                     fontWeight = FontWeight.Black,
-                                    fontSize = 16.sp,
+                                    fontSize = 18.sp,
                                 )
                             }
                         }
@@ -1149,14 +1135,14 @@ private fun PracticeTabContent(
                         text = "Got a suspicious email?",
                         color = Navy,
                         fontWeight = FontWeight.ExtraBold,
-                        fontSize = 17.sp,
+                        fontSize = 20.sp,
                     )
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Paste the exercise report code from the footer before opening any link to score +1 spotting point.",
+                    text = "Paste its report code for +1 point.",
                     color = Muted,
-                    fontSize = 13.sp,
+                    fontSize = 16.sp,
                 )
                 Spacer(Modifier.height(10.dp))
                 Row(
@@ -1210,101 +1196,113 @@ private fun LatestAttackGraph(members: List<GroupMemberDto>, rows: List<AttackLo
     if (participants.isEmpty()) return
     val attack = rows.firstOrNull()
 
-    Column {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val graphSize = maxOf(maxWidth, 280.dp, (participants.size * 55).dp)
-            val radius = graphSize / 2 - 48.dp
-            val positions = participants.indices.map { index ->
-                val angle = -Math.PI / 2 + 2 * Math.PI * index / participants.size
-                Pair(graphSize / 2 + radius * cos(angle).toFloat(), graphSize / 2 + radius * sin(angle).toFloat())
-            }
-            Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-                Box(Modifier.size(graphSize)) {
-                    Canvas(Modifier.matchParentSize()) {
-                        val center = Offset(size.width / 2, size.height / 2)
-                        drawCircle(Line, radius = radius.toPx(), center = center, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()))
-                        val fromIndex = participants.indexOfFirst { it.first == attack?.launcherId }
-                        if (fromIndex >= 0) {
-                            val from = Offset(positions[fromIndex].first.toPx(), positions[fromIndex].second.toPx())
-                            rows.forEach { row ->
-                                val toIndex = participants.indexOfFirst { it.first == row.recipientId }
-                                if (toIndex >= 0 && toIndex != fromIndex) {
-                                    val to = Offset(positions[toIndex].first.toPx(), positions[toIndex].second.toPx())
-                                    val dx = to.x - from.x
-                                    val dy = to.y - from.y
-                                    val length = sqrt(dx * dx + dy * dy)
-                                    // Every arrow bows outward, away from the circle's centre.
-                                    val mid = Offset((from.x + to.x) / 2, (from.y + to.y) / 2)
-                                    var nx = -dy / length
-                                    var ny = dx / length
-                                    if ((mid.x - center.x) * nx + (mid.y - center.y) * ny < 0f) {
-                                        nx = -nx
-                                        ny = -ny
-                                    }
-                                    val bend = length * 0.22f
-                                    val control = Offset(mid.x + nx * bend, mid.y + ny * bend)
-                                    // Trim both ends along the curve's tangents so the arrow stops at the avatar edge.
-                                    fun unit(a: Offset, b: Offset): Offset {
-                                        val l = sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y))
-                                        return Offset((b.x - a.x) / l, (b.y - a.y) / l)
-                                    }
-                                    val startDir = unit(from, control)
-                                    val endDir = unit(control, to)
-                                    val start = Offset(from.x + startDir.x * 20.dp.toPx(), from.y + startDir.y * 20.dp.toPx())
-                                    val end = Offset(to.x - endDir.x * 21.dp.toPx(), to.y - endDir.y * 21.dp.toPx())
-                                    val ux = endDir.x
-                                    val uy = endDir.y
-                                    val color = attackOutcome(row).first
-                                    val arrowLength = 9.dp.toPx()
-                                    val arrowWidth = 5.dp.toPx()
-                                    // Stop the stroke at the arrowhead's base so it doesn't poke through the tip.
-                                    val lineEnd = Offset(end.x - ux * arrowLength * 0.6f, end.y - uy * arrowLength * 0.6f)
-                                    drawPath(
-                                        Path().apply {
-                                            moveTo(start.x, start.y)
-                                            quadraticTo(control.x, control.y, lineEnd.x, lineEnd.y)
-                                        },
-                                        color,
-                                        style = androidx.compose.ui.graphics.drawscope.Stroke(
-                                            width = 3.dp.toPx(),
-                                            cap = StrokeCap.Round,
-                                        ),
-                                    )
-                                    val arrow = Path().apply {
-                                        moveTo(end.x, end.y)
-                                        lineTo(end.x - ux * arrowLength - uy * arrowWidth, end.y - uy * arrowLength + ux * arrowWidth)
-                                        lineTo(end.x - ux * arrowLength + uy * arrowWidth, end.y - uy * arrowLength - ux * arrowWidth)
-                                        close()
-                                    }
-                                    drawPath(arrow, color)
-                                }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // Everything is derived from the available width so the graph never clips.
+        val graphWidth = maxWidth
+        val avatar = when {
+            participants.size > 8 -> 34.dp
+            participants.size > 5 -> 40.dp
+            else -> 46.dp
+        }
+        val labelWidth = minOf(96.dp, graphWidth / 3.6f)
+        val radius = ((graphWidth - labelWidth) / 2).coerceAtLeast(40.dp)
+        val labelStack = 44.dp
+        val centerX = graphWidth / 2
+        val centerY = radius + avatar / 2 + 4.dp
+        val graphHeight = centerY + radius + avatar / 2 + labelStack
+        val positions = participants.indices.map { index ->
+            val angle = -Math.PI / 2 + 2 * Math.PI * index / participants.size
+            Pair(centerX + radius * cos(angle).toFloat(), centerY + radius * sin(angle).toFloat())
+        }
+        Box(Modifier.width(graphWidth).height(graphHeight)) {
+            Canvas(Modifier.matchParentSize()) {
+                val center = Offset(centerX.toPx(), centerY.toPx())
+                drawCircle(Line, radius = radius.toPx(), center = center, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()))
+                val fromIndex = participants.indexOfFirst { it.first == attack?.launcherId }
+                if (fromIndex >= 0) {
+                    val from = Offset(positions[fromIndex].first.toPx(), positions[fromIndex].second.toPx())
+                    val trim = avatar.toPx() / 2 + 2.dp.toPx()
+                    rows.forEach { row ->
+                        val toIndex = participants.indexOfFirst { it.first == row.recipientId }
+                        if (toIndex >= 0 && toIndex != fromIndex) {
+                            val to = Offset(positions[toIndex].first.toPx(), positions[toIndex].second.toPx())
+                            val dx = to.x - from.x
+                            val dy = to.y - from.y
+                            val length = sqrt(dx * dx + dy * dy)
+                            // Every arrow bows outward, away from the circle's centre.
+                            val mid = Offset((from.x + to.x) / 2, (from.y + to.y) / 2)
+                            var nx = -dy / length
+                            var ny = dx / length
+                            if ((mid.x - center.x) * nx + (mid.y - center.y) * ny < 0f) {
+                                nx = -nx
+                                ny = -ny
                             }
-                        }
-                    }
-                    participants.forEachIndexed { index, (id, name) ->
-                        val outcome = rows.firstOrNull { it.recipientId == id }
-                        val isAttacker = id == attack?.launcherId
-                        val color = if (isAttacker) Navy else outcome?.let { attackOutcome(it).first } ?: Line
-                        Column(
-                            modifier = Modifier.width(80.dp).offset(x = positions[index].first - 40.dp, y = positions[index].second - 18.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Box(
-                                modifier = Modifier.size(36.dp).background(if (isAttacker || outcome != null) color else White, CircleShape).border(2.dp, color, CircleShape),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(name.trim().firstOrNull()?.uppercase() ?: "?", color = if (isAttacker || outcome != null) White else Navy, fontWeight = FontWeight.Bold)
+                            val bend = length * 0.22f
+                            val control = Offset(mid.x + nx * bend, mid.y + ny * bend)
+                            // Trim both ends along the curve's tangents so the arrow stops at the avatar edge.
+                            fun unit(a: Offset, b: Offset): Offset {
+                                val l = sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y))
+                                return Offset((b.x - a.x) / l, (b.y - a.y) / l)
                             }
-                            Text(name, color = Navy, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-                            val label = if (isAttacker) "Attacker" else outcome?.let { attackOutcome(it).second }
-                            if (label != null) Text(label, color = color, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            val startDir = unit(from, control)
+                            val endDir = unit(control, to)
+                            val start = Offset(from.x + startDir.x * trim, from.y + startDir.y * trim)
+                            val end = Offset(to.x - endDir.x * trim, to.y - endDir.y * trim)
+                            val ux = endDir.x
+                            val uy = endDir.y
+                            val color = attackOutcome(row).first
+                            val arrowLength = 10.dp.toPx()
+                            val arrowWidth = 6.dp.toPx()
+                            // Stop the stroke at the arrowhead's base so it doesn't poke through the tip.
+                            val lineEnd = Offset(end.x - ux * arrowLength * 0.6f, end.y - uy * arrowLength * 0.6f)
+                            drawPath(
+                                Path().apply {
+                                    moveTo(start.x, start.y)
+                                    quadraticTo(control.x, control.y, lineEnd.x, lineEnd.y)
+                                },
+                                color,
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(
+                                    width = 3.dp.toPx(),
+                                    cap = StrokeCap.Round,
+                                ),
+                            )
+                            val arrow = Path().apply {
+                                moveTo(end.x, end.y)
+                                lineTo(end.x - ux * arrowLength - uy * arrowWidth, end.y - uy * arrowLength + ux * arrowWidth)
+                                lineTo(end.x - ux * arrowLength + uy * arrowWidth, end.y - uy * arrowLength - ux * arrowWidth)
+                                close()
+                            }
+                            drawPath(arrow, color)
                         }
                     }
                 }
             }
-        }
-        if (attack != null && participants.size > 5) {
-            Text("Swipe to see everyone", color = Muted, fontSize = 11.sp)
+            participants.forEachIndexed { index, (id, name) ->
+                val outcome = rows.firstOrNull { it.recipientId == id }
+                val isAttacker = id == attack?.launcherId
+                val color = if (isAttacker) Navy else outcome?.let { attackOutcome(it).first } ?: Line
+                Column(
+                    modifier = Modifier
+                        .width(labelWidth)
+                        .offset(x = positions[index].first - labelWidth / 2, y = positions[index].second - avatar / 2),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(
+                        modifier = Modifier.size(avatar).background(if (isAttacker || outcome != null) color else White, CircleShape).border(2.dp, color, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            name.trim().firstOrNull()?.uppercase() ?: "?",
+                            color = if (isAttacker || outcome != null) White else Navy,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = if (avatar < 40.dp) 15.sp else 18.sp,
+                        )
+                    }
+                    Text(name, color = Navy, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                    val label = if (isAttacker) "Attacker" else outcome?.let { attackOutcome(it).second }
+                    if (label != null) Text(label, color = color, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+            }
         }
     }
 }

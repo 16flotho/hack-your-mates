@@ -174,7 +174,7 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
       const response = await req(env, "/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, password }) });
       return (await response.json()) as { token: string };
     };
-    const paul = await login("paul@uni.example", "demo-paul");
+    const paul = await login("jonashitter@gmail.com", "demo-jonas");
     const join = await req(env, "/api/join/UNICREW", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Sam", email: "sam@uni.example" }) });
     const sam = await join.json() as { token: string };
     const request = (method: string) => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: "device-token" }) });
@@ -195,10 +195,10 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
     const privateKey = `-----BEGIN PRIVATE KEY-----\n${btoa(String.fromCharCode(...pkcs8))}\n-----END PRIVATE KEY-----`;
     const { env } = createTestEnv({ FCM_SERVICE_ACCOUNT: JSON.stringify({ project_id: "test-project", client_email: "service@example.test", private_key: privateKey }) });
     await req(env, "/api/health");
-    const login = await req(env, "/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: "paul@uni.example", password: "demo-paul" }) });
+    const login = await req(env, "/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: "jonashitter@gmail.com", password: "demo-jonas" }) });
     const { token } = await login.json() as { token: string };
     await req(env, "/api/push-device", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: "device-token" }) }, token);
-    const account = await env.DB.prepare("SELECT id FROM accounts WHERE email = ?").bind("paul@uni.example").first<{ id: string }>();
+    const account = await env.DB.prepare("SELECT id FROM accounts WHERE email = ?").bind("jonashitter@gmail.com").first<{ id: string }>();
     const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => new Response(JSON.stringify(String(input).includes("oauth2.googleapis.com") ? { access_token: "access" } : { name: "sent" }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
     await sendCallPush(env, account!.id, "call-id");
@@ -220,7 +220,7 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
     const joinHtmlRes = await req(env, "/join/UNICREW");
     expect(joinHtmlRes.status).toBe(200);
     const html = await joinHtmlRes.text();
-    expect(html).toContain("Join Paul&#39;s group: Uni crew");
+    expect(html).toContain("Join Jonas&#39;s group: Uni crew");
     expect(html).toContain("hackyourmates://join/UNICREW");
 
     // Expired invite HTML
@@ -242,7 +242,7 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
       groupName: string;
       memberCount: number;
     };
-    expect(invite.ownerName).toBe("Paul");
+    expect(invite.ownerName).toBe("Jonas");
     expect(invite.groupName).toBe("Uni crew");
     expect(invite.memberCount).toBe(5); // Paul + 4 simulated friends
 
@@ -287,12 +287,12 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
     const paulLoginRes = await req(env, "/api/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email: "paul@uni.example" }),
+      body: JSON.stringify({ email: "jonashitter@gmail.com" }),
     });
     expect(paulLoginRes.status).toBe(200);
     const paulLogin = (await paulLoginRes.json()) as { token: string; account: { name: string } };
     expect(paulLogin.token).toBeTruthy();
-    expect(paulLogin.account.name).toBe("Paul");
+    expect(paulLogin.account.name).toBe("Jonas");
 
     for (const [email, status] of [["", 400], ["bad-email", 400], ["unknown@example.com", 401], ["maya@sim.hackyourmates.local", 401]] as const) {
       const response = await req(env, "/api/auth/login", {
@@ -382,7 +382,7 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
     // Upload audio answer via multipart
     const form = new FormData();
     form.append("questionIndex", "0");
-    form.append("question", "Why do you want to join Paul's group?");
+    form.append("question", "Why do you want to join Jonas's group?");
     form.append(
       "audio",
       new Blob([new Uint8Array([1, 2, 3, 4])], { type: "audio/webm" }),
@@ -435,8 +435,8 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
       ownerName: string;
       questions: Array<{ text: string; ttsUrl: string }>;
     };
-    expect(qData.ownerName).toBe("Paul");
-    expect(qData.questions[0]?.text).toContain("Paul's group");
+    expect(qData.ownerName).toBe("Jonas");
+    expect(qData.questions[0]?.text).toContain("Jonas's group");
 
     const unauthTts = await req(env, qData.questions[0]!.ttsUrl);
     expect(unauthTts.status).toBe(401);
@@ -567,7 +567,7 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
     const paulLoginRes = await req(env, "/api/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email: "paul@uni.example", password: "demo-paul" }),
+      body: JSON.stringify({ email: "jonashitter@gmail.com", password: "demo-jonas" }),
     });
     const { token: paulToken } = (await paulLoginRes.json()) as { token: string };
 
@@ -680,7 +680,7 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
     };
     expect(launchData.callCreatedCount).toBe(1);
     expect(launchData.recipients).toHaveLength(5);
-    const paulRecipient = launchData.recipients.find((r) => r.name === "Paul")!;
+    const paulRecipient = launchData.recipients.find((r) => r.name === "Jonas")!;
     expect(paulRecipient.deliveryStatus).toBe("local_simulated");
     expect(paulRecipient.callStatus).toBe("pending");
 
@@ -892,7 +892,7 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
       )
     ).json()) as typeof launchData;
     expect(email.sentMessages).toHaveLength(1);
-    const paul2 = launch2.recipients.find((r) => r.name === "Paul")!;
+    const paul2 = launch2.recipients.find((r) => r.name === "Jonas")!;
 
     const timelyReport = (await (
       await req(
@@ -989,7 +989,7 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
     expect(deletedVoices).toContain("cloned-sam-voice-123");
     expect(kvStore.store.size).toBe(0);
 
-    // Sam's session is gone, Paul's group & 4 simulated friends remain
+    // Sam's session is gone, Jonas's group & 4 simulated friends remain
     const samMeAfterReset = await req(env, "/api/me", {}, samToken);
     expect(samMeAfterReset.status).toBe(401);
 
@@ -1015,8 +1015,8 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
     expect(response.status).toBe(200);
     const accounts = await db.prepare("SELECT email FROM accounts ORDER BY email").all<{ email: string }>();
     expect(accounts.results.map((account) => account.email)).toEqual([
-      "jonas@sim.hackyourmates.local", "leo@sim.hackyourmates.local",
-      "maya@sim.hackyourmates.local", "nina@sim.hackyourmates.local", "paul@uni.example",
+      "jonas@sim.hackyourmates.local", "jonashitter@gmail.com", "leo@sim.hackyourmates.local",
+      "maya@sim.hackyourmates.local", "nina@sim.hackyourmates.local",
     ]);
     const groups = await db.prepare("SELECT invite_code FROM groups").all<{ invite_code: string }>();
     expect(groups.results).toEqual([{ invite_code: "UNICREW" }]);
@@ -1059,7 +1059,7 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
       await req(env, "/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: "paul@uni.example", password: "demo-paul" }),
+        body: JSON.stringify({ email: "jonashitter@gmail.com", password: "demo-jonas" }),
       })
     ).json()) as { token: string };
 
@@ -1099,7 +1099,7 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
       await req(env, "/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: "paul@uni.example", password: "demo-paul" }),
+        body: JSON.stringify({ email: "jonashitter@gmail.com", password: "demo-jonas" }),
       })
     ).json()) as { token: string };
 
@@ -1245,7 +1245,7 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
     const paulLoginRes = await req(env, "/api/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email: "paul@uni.example", password: "demo-paul" }),
+      body: JSON.stringify({ email: "jonashitter@gmail.com", password: "demo-jonas" }),
     });
     const { token: paulToken } = (await paulLoginRes.json()) as { token: string };
 

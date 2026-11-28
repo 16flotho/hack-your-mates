@@ -39,27 +39,28 @@ export function buildExerciseEmail(params: {
   token: string;
   reportCode: string;
   scenario: string;
-  /** Optional group-tailored copy that replaces the static subject/intro/urgency. */
-  copy?: { subject: string; intro: string; urgency: string } | null;
+  /** Optional copy tailored to the group description; replaces the generic subject/intro/urgency. */
+  copy?: { subject: string; intro: string; urgency: string; senderName?: string } | null;
 }): BuiltExerciseEmail {
-  const isTuition = params.scenario === "tuition-credit";
+  const isCredit = params.scenario === "tuition-credit";
   const fromName =
+    params.copy?.senderName?.trim() ||
     params.fromName?.trim() ||
-    (isTuition ? "Northbridge University Bursar Office" : "Northbridge University IT Services");
-  const fromAddress = params.fromAddress?.trim() || "it-support@northbridge-univ-verify.com";
+    (isCredit ? "Billing Team" : "IT Services");
+  const fromAddress = params.fromAddress?.trim() || "it-support@account-verify-portal.com";
   const baseUrl = params.appBaseUrl.replace(/\/+$/, "");
   const ctaTargetUrl = `${baseUrl}/exercise/${encodeURIComponent(params.token)}`;
-  const subject = params.copy?.subject ?? (isTuition
-    ? "Action required: claim your university tuition credit"
-    : "Action required: re-verify your student account");
-  const greeting = "Dear Student,";
-  const introParagraph = params.copy?.intro ?? (isTuition
-    ? "Following this semester's student fee reconciliation, Northbridge University Bursar Office has queued a tuition credit adjustment for your student record."
-    : "Following last week's student directory data incident, Northbridge University IT Services is requiring all students to re-verify their campus portal credentials.");
-  const urgencyText = params.copy?.urgency ?? (isTuition
-    ? "Your pending tuition credit will expire within 24 hours if your student payout details are not confirmed."
-    : "Your student account and email access will be suspended within 24 hours if verification is not completed.");
-  const ctaLabel = isTuition ? "Claim tuition credit" : "Log in to re-verify";
+  const subject = params.copy?.subject ?? (isCredit
+    ? "Action required: claim your pending credit"
+    : "Action required: re-verify your account");
+  const greeting = "Hello,";
+  const introParagraph = params.copy?.intro ?? (isCredit
+    ? "Following a recent billing reconciliation, a credit adjustment has been queued for your account."
+    : "Following a recent data incident, all users are required to re-verify their login credentials.");
+  const urgencyText = params.copy?.urgency ?? (isCredit
+    ? "Your pending credit will expire within 24 hours if your payout details are not confirmed."
+    : "Your account and email access will be suspended within 24 hours if verification is not completed.");
+  const ctaLabel = isCredit ? "Claim credit" : "Log in to re-verify";
   const footerText = `${fromName} · Reference code: ${params.reportCode}`;
 
   const regions: EmailRegion[] = [
@@ -104,7 +105,7 @@ export function buildExerciseEmail(params: {
       text: ctaLabel,
       kind: "link",
       isRedFlag: true,
-      targetUrl: `https://northbridge-univ-verify.com/login?token=${params.token.slice(0, 10)}`,
+      targetUrl: `https://account-verify-portal.com/login?token=${params.token.slice(0, 10)}`,
     },
     {
       id: "footer",
@@ -119,7 +120,7 @@ export function buildExerciseEmail(params: {
     {
       region: "sender",
       text: fromAddress,
-      reason: "The domain isn't the university's. Anyone can register a look-alike.",
+      reason: "The domain isn't the real sender's. Anyone can register a look-alike.",
     },
     {
       region: "urgency",
@@ -129,7 +130,7 @@ export function buildExerciseEmail(params: {
     {
       region: "link",
       text: ctaLabel,
-      reason: "The button doesn't go to the university site.",
+      reason: "The button doesn't go to the official site.",
     },
   ];
 
@@ -197,9 +198,9 @@ export function getDebriefContent(launcherName: string): {
   return {
     cards: [
       {
-        title: "Your university's name and a real incident",
+        title: "A name you trust and a believable reason",
         trick: "Authority",
-        description: "It used the leak everyone knows about.",
+        description: "It borrowed a familiar sender and a plausible story about your group.",
       },
       {
         title: `${launcherName}'s voice, a message from your friend`,
@@ -213,10 +214,10 @@ export function getDebriefContent(launcherName: string): {
       },
     ],
     question: {
-      prompt: "A friend calls about an email from the university. What now?",
+      prompt: "A friend calls about an urgent email you both got. What now?",
       options: [
         "Open the link",
-        "Visit the university site yourself and ask your friend on a number you know",
+        "Visit the official site yourself and ask your friend on a number you know",
       ],
       correctIndex: 1,
       wrongExplanation:
