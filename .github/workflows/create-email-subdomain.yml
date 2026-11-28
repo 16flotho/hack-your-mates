@@ -1,0 +1,72 @@
+name: Create email sending subdomain
+
+on:
+  workflow_dispatch:
+    inputs:
+      domain:
+        description: "Domain you own (must be a zone in your Cloudflare account), e.g. example.com"
+        required: true
+        type: string
+      subdomain:
+        description: "Subdomain label to send from"
+        required: false
+        default: mail
+        type: string
+      aws_region:
+        description: "Amazon SES region"
+        required: false
+        default: us-east-1
+        type: string
+      dmarc_policy:
+        description: "DMARC policy for the subdomain"
+        required: false
+        default: none
+        type: choice
+        options: [none, quarantine, reject]
+      dmarc_rua:
+        description: "Optional address for DMARC aggregate reports"
+        required: false
+        type: string
+      wait_for_verification:
+        description: "Wait for SES to verify DKIM / MAIL FROM"
+        required: false
+        default: true
+        type: boolean
+      dry_run:
+        description: "Only print the changes, don't apply them"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: email-subdomain-${{ inputs.domain }}
+  cancel-in-progress: false
+
+jobs:
+  create-subdomain:
+    name: ${{ inputs.subdomain }}.${{ inputs.domain }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ inputs.aws_region }}
+
+      - name: Create subdomain, SES identity and DNS records
+        env:
+          DOMAIN: ${{ inputs.domain }}
+          SUBDOMAIN_PREFIX: ${{ inputs.subdomain }}
+          DMARC_POLICY: ${{ inputs.dmarc_policy }}
+          DMARC_RUA: ${{ inputs.dmarc_rua }}
+          WAIT_FOR_VERIFICATION: ${{ inputs.wait_for_verification }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: ./scripts/setup-email-subdomain.sh
