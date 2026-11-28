@@ -417,6 +417,9 @@ private fun LearnTabContent(
         }
 
         // Place the demo modules alongside the other lessons in Chapter 1.
+        // Sequential unlock: only the first unfinished module is available; every module after it
+        // stays locked until the one before it is secured.
+        var previousSecured = true
         learn.chapters.forEach { chapter ->
             val displayedChapter = if (chapter.number == 1) {
                 val demoLessons = demoModules.filter { it.kind != "mission" }
@@ -426,8 +429,21 @@ private fun LearnTabContent(
                     modules = demoModules + chapter.modules,
                 )
             } else chapter
+            val gatedChapter = displayedChapter.copy(
+                modules = displayedChapter.modules.map { module ->
+                    val secured = module.status == "secured"
+                    val gated = if (secured || previousSecured) module
+                    else module.copy(
+                        locked = true,
+                        lockReason = module.lockReason ?: "Finish the previous lesson to unlock",
+                    )
+                    // The first unfinished module is the available one; later modules wait for it.
+                    previousSecured = secured
+                    gated
+                },
+            )
             CollapsibleChapterSection(
-                chapter = displayedChapter,
+                chapter = gatedChapter,
                 onOpenLesson = onOpenLesson,
                 onOpenAttack = onOpenAttack,
                 animateUnlock = uiState.justUnlockedMission,
@@ -1217,15 +1233,11 @@ private fun LatestAttackGraph(members: List<GroupMemberDto>, rows: List<AttackLo
                                     val dx = to.x - from.x
                                     val dy = to.y - from.y
                                     val length = sqrt(dx * dx + dy * dy)
-                                    // Long chords (passing near the centre) bow inward toward the middle;
-                                    // short chords to neighbours bow outward along the ring.
+                                    // Every arrow bows outward, away from the circle's centre.
                                     val mid = Offset((from.x + to.x) / 2, (from.y + to.y) / 2)
                                     var nx = -dy / length
                                     var ny = dx / length
-                                    val outward = (mid.x - center.x) * nx + (mid.y - center.y) * ny >= 0f
-                                    val midDist = sqrt((mid.x - center.x) * (mid.x - center.x) + (mid.y - center.y) * (mid.y - center.y))
-                                    val bowOutward = midDist >= radius.toPx() * 0.6f
-                                    if (outward != bowOutward) {
+                                    if ((mid.x - center.x) * nx + (mid.y - center.y) * ny < 0f) {
                                         nx = -nx
                                         ny = -ny
                                     }

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HackYourMates Pitch</title>
+  <link rel="stylesheet" href="deck.css">
+</head>
+<body>
+  <div id="viewport">
+    <div id="stage">
+      <!-- slides are rendered by deck.js -->
+      <div id="footer">
+        <div class="brand" id="footer-brand"></div>
+        <div id="counter">01 / 01</div>
+      </div>
+      <div id="progress"></div>
+    </div>
+  </div>
+
+  <aside id="drawer" aria-label="Phone setup">
+    <h5>Phones on stage</h5>
+    <div id="drawer-rows"></div>
+    <p class="hint">
+      Phones are mirrored live over <code>adb</code> (emulators or USB phones). The panel next to each phone reads the
+      visible screen every ~2 s and explains it. Unplugged phones show a placeholder.<br><br>
+      <kbd>→</kbd>/<kbd>Space</kbd> next · <kbd>←</kbd> back · <kbd>F</kbd> fullscreen · <kbd>N</kbd> speaker notes · <kbd>D</kbd> this panel
+    </p>
+  </aside>
+
+  <div id="notes"></div>
+  <div id="help">
+    <kbd>→</kbd> <kbd>Space</kbd> next &nbsp; <kbd>←</kbd> back &nbsp; <kbd>F</kbd> fullscreen<br>
+    <kbd>D</kbd> phones &nbsp; <kbd>N</kbd> notes &nbsp; <kbd>?</kbd> help
+  </div>
+
+  <script type="module" src="deck.js"></script>
+</body>
+</html>

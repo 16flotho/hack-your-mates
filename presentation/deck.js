@@ -1,0 +1,454 @@
+import { PhoneMirror } from "./mirror.js";
+import { detectScreen } from "./screens.js";
+
+// ---- Icons (inline SVG, stroke = currentColor) --------------------------------
+const I = {
+  hook: `<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M30 4v22a10 10 0 1 1-20 0v-4"/><path d="M10 22l-5 5"/><circle cx="30" cy="6" r="2.5" fill="currentColor"/></svg>`,
+  logo: `<svg viewBox="0 0 48 48"><rect x="2" y="2" width="44" height="44" rx="12" fill="#23806F" stroke="#1B2A33" stroke-width="3"/><path d="M28 10v16a7 7 0 1 1-14 0v-3" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round"/><path d="M14 23l-4 4" stroke="#fff" stroke-width="4" stroke-linecap="round"/><circle cx="28" cy="10" r="2.6" fill="#F2B33D"/></svg>`,
+  check: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M7.5 12.5l3 3 6-6.5"/></svg>`,
+  phone: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg>`,
+  mail: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>`,
+  mic: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/></svg>`,
+  shield: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V5z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>`,
+  users: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.5a5 5 0 0 1 5.5 5"/></svg>`,
+  call: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h4l2 5-2.5 1.5a11 11 0 0 0 6 6L16 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 5a2 2 0 0 1 2-2z"/></svg>`,
+  spark: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/></svg>`,
+  wave: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 10v4M7 7v10M11 4v16M15 8v8M19 6v12"/></svg>`,
+  cloud: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18a5 5 0 1 1 .9-9.9A6 6 0 0 1 19 10a4 4 0 0 1-1 8z"/></svg>`,
+  trash: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>`,
+  lock: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>`,
+  book: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 21V5M9 7h6"/></svg>`,
+  target: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></svg>`,
+};
+
+const sea = `
+  <div class="sea" aria-hidden="true">
+    <svg class="w1" viewBox="0 0 2000 230" preserveAspectRatio="none"><path fill="#256E94" d="M0 80 C 125 40 250 40 375 80 S 625 120 750 80 S 1000 40 1125 80 S 1375 120 1500 80 S 1750 40 1875 80 S 2000 100 2000 100 V230 H0z"/></svg>
+    <svg class="w2" viewBox="0 0 2000 230" preserveAspectRatio="none"><path fill="#3AA6D8" d="M0 130 C 160 100 340 100 500 130 S 840 160 1000 130 S 1340 100 1500 130 S 1840 160 2000 130 V230 H0z"/></svg>
+  </div>`;
+
+// ---- Slides -----------------------------------------------------------------
+// `phones` on demo slides lists roles (A/B); which device plays which role is set in the D drawer.
+const SLIDES = [
+  {
+    dark: true,
+    html: () => `
+      <div class="title-slide" style="height:100%">
+        <div class="brandline">${I.logo}<span>HackYourMates</span></div>
+        <h1>Phish your friends.<br><span class="hl-teal">Before scammers do.</span></h1>
+        <p class="lede">Consent-based phishing training inside your own friend group — with real emails, cloned voices, and a debrief that sticks.</p>
+      </div>
+      <div class="hook-line" aria-hidden="true"><svg viewBox="0 0 90 640" fill="none"><path d="M45 0v560" stroke="#C4D4DA" stroke-width="3"/><path d="M45 560v40a18 18 0 1 1-36 0v-10" stroke="#F2B33D" stroke-width="7" stroke-linecap="round"/><path d="M9 590l-8 9" stroke="#F2B33D" stroke-width="7" stroke-linecap="round"/></svg></div>
+      ${sea}`,
+    notes: "Last month our university leaked the data of every student. Within a week, the first fake 'university' emails arrived. And the next one won't be an email. It will be a call, in your friend's voice.",
+  },
+  {
+    html: () => `
+      <div class="split">
+        <div>
+          <div class="kicker"><span class="dot"></span>The problem</div>
+          <h2>Your data leaked.<br>Your friends' voices are <span class="hl-coral">next.</span></h2>
+          <p class="lede">Scammers already have names, emails and phone numbers. Generative AI adds the last missing piece: a voice you trust without thinking.</p>
+        </div>
+        <div class="stack">
+          <div class="threat"><div class="icon-tile navy">${I.lock}</div><div><div class="when">Week 0</div><b>University data leak: every student's contact details online</b></div></div>
+          <div class="threat"><div class="icon-tile sun">${I.mail}</div><div><div class="when">Week 1</div><b>First fake “re-verify your account” emails arrive</b></div></div>
+          <div class="threat next"><div class="icon-tile coral">${I.call}</div><div><div class="when">Next</div><b>A call from a friend: “did you get that uni email too?”</b></div></div>
+        </div>
+      </div>`,
+    notes: "Leaked data makes the whole friend group an easy target. The only training that sticks is training with the people you trust, in a safe, consented space.",
+  },
+  {
+    html: () => `
+      <div class="kicker"><span class="dot"></span>The idea</div>
+      <h2>Train against the real thing — <span class="hl-teal">with your mates.</span></h2>
+      <div class="grid-3">
+        <div class="card teal-shadow">
+          <div class="mod"><span>MOD 01</span><span class="pill teal">Learn</span></div>
+          <div style="margin-top:26px" class="icon-tile teal">${I.book}</div>
+          <h3>Learn in two minutes</h3>
+          <p>A voice interview builds a personal plan. Short modules turn “Secured”.</p>
+        </div>
+        <div class="card coral-shadow">
+          <div class="mod"><span>MSN 02</span><span class="pill coral">Attack</span></div>
+          <div style="margin-top:26px" class="icon-tile coral">${I.target}</div>
+          <h3>Hack your mates</h3>
+          <p>Launch a tailored phishing email plus a call in <em>your</em> cloned voice.</p>
+        </div>
+        <div class="card sun-shadow">
+          <div class="mod"><span>DEBRIEF</span><span class="pill sun">Reflect</span></div>
+          <div style="margin-top:26px" class="icon-tile sun">${I.shield}</div>
+          <h3>Learn from the bait</h3>
+          <p>Whoever bites finds the red flags in the exact email that fooled them.</p>
+        </div>
+      </div>`,
+    notes: "Three steps: learn, attack your friends, debrief. Everything is opt-in and stays inside the group.",
+  },
+  {
+    demo: true,
+    kicker: "Live demo · 1",
+    title: "Joining in under a minute",
+    phones: ["A"],
+    steps: [
+      ["0:15", "Tap Paul's invite link in WhatsApp"],
+      ["0:25", "Name, email, phone — no password"],
+      ["0:40", "Two separate opt-ins: attacks & voice clone"],
+      ["0:50", "Voice interview: ~25 s of talking"],
+      ["1:15", "Personal training plan"],
+    ],
+    notes: "My friend Paul already uses HackYourMates. He invited me. Three fields, that's it. Before anything else: consent. From that 30-second chat, the app built my training plan — and a voice sample.",
+  },
+  {
+    demo: true,
+    kicker: "Live demo · 2",
+    title: "Learn first, then hack your mates",
+    phones: ["A"],
+    steps: [
+      ["1:25", "MOD 01: two quick questions → Secured"],
+      ["1:40", "MSN 02 “Hack your mates” unlocks"],
+      ["1:45", "Bait pre-selected from the interview"],
+      ["1:50", "Email + call in my cloned voice → Launch"],
+      ["1:55", "Casting the bait, live bites"],
+    ],
+    notes: "First I learn the basics. Short, playful, two minutes a day. Now the fun part: I hack my mates.",
+  },
+  {
+    demo: true,
+    kicker: "Live demo · 3",
+    title: "The attack lands",
+    phones: ["A", "B"],
+    steps: [
+      ["2:05", "Paul's phone rings — it's “Sam”"],
+      ["2:10", "Cloned voice asks about the uni email"],
+      ["2:25", "Paul opens the mail, taps Log in"],
+      ["2:35", "You got phished!"],
+    ],
+    notes: "That's not me talking. That's my voice, cloned from the interview, a minute ago. It looks right. It feels urgent. And a friend just told him about it. (Pause, let the room react.)",
+  },
+  {
+    demo: true,
+    kicker: "Live demo · 4",
+    title: "Learning from the email that fooled you",
+    phones: ["B", "A"],
+    steps: [
+      ["2:45", "Tap the red flags in the real email"],
+      ["3:15", "Why it worked on you"],
+      ["3:20", "What to do next time"],
+      ["3:25", "Sam sees how many friends fell for it"],
+    ],
+    notes: "Instead of a scolding, Paul learns from the exact email that fooled him. And Sam sees: two of five friends fell for it.",
+  },
+  {
+    html: () => `
+      <div class="kicker"><span class="dot"></span>Under the hood</div>
+      <h2>Native Android, serverless backend, real AI.</h2>
+      <div class="arch">
+        <div class="card">
+          <div class="icon-tile teal">${I.phone}</div>
+          <h3>Android app</h3>
+          <p>Kotlin + Jetpack Compose. Deep links for invites and exercise links, in-app practice calls.</p>
+        </div>
+        <div class="arrow"><span>HTTPS</span></div>
+        <div class="card coral-shadow">
+          <div class="icon-tile coral">${I.cloud}</div>
+          <h3>Cloudflare Worker</h3>
+          <p>Hono REST API on fish.unexcellent.com.</p>
+          <div class="chips"><span class="pill navy">D1</span><span class="pill navy">KV audio cache</span><span class="pill navy">Email Service</span></div>
+        </div>
+        <div class="arrow"><span>APIs</span></div>
+        <div class="services">
+          <div class="card"><div class="icon-tile sun">${I.spark}</div><div><h3>Claude Haiku</h3><p>Tailored emails, call scripts, debriefs</p></div></div>
+          <div class="card"><div class="icon-tile teal">${I.wave}</div><div><h3>ElevenLabs</h3><p>Voice clone, TTS, Scribe speech-to-text</p></div></div>
+          <div class="card"><div class="icon-tile navy">${I.mail}</div><div><h3>Real email delivery</h3><p>Look-alike “Northbridge University IT”</p></div></div>
+        </div>
+      </div>`,
+    notes: "Native Android app talks to a Cloudflare Worker. Claude writes the emails, call scripts and debriefs; ElevenLabs clones the voice and transcribes the interview.",
+  },
+  {
+    html: () => `
+      <div class="kicker"><span class="dot"></span>Safe by design</div>
+      <h2>Same tools as scammers. <span class="hl-teal">Opposite rules.</span></h2>
+      <div class="grid-3" style="grid-template-columns:repeat(4,1fr);gap:36px">
+        <div class="card"><div class="icon-tile teal">${I.check}</div><h3>Double opt-in</h3><p>Receiving attacks and cloning your voice are separate toggles, off by default.</p></div>
+        <div class="card"><div class="icon-tile navy">${I.users}</div><h3>Group only</h3><p>Only consenting friends in your group can target you or use your voice.</p></div>
+        <div class="card"><div class="icon-tile coral">${I.trash}</div><h3>Delete anytime</h3><p>One tap removes your voice clone, at the provider too.</p></div>
+        <div class="card"><div class="icon-tile sun">${I.lock}</div><h3>No credentials</h3><p>The “Log in” link never asks for a password. It opens the debrief.</p></div>
+      </div>`,
+    notes: "Everything is consented, scoped to the group, and reversible. We never collect credentials.",
+  },
+  {
+    dark: true,
+    html: () => `
+      <div class="closing" style="height:100%">
+        <div class="kicker"><span class="dot"></span>HackYourMates</div>
+        <h2>The first time you meet this attack, it should be <span class="hl-sun">a game</span> — not a loss.</h2>
+        <div class="url">${I.hook.replace("<svg", '<svg width="34" height="34"')} fish.unexcellent.com</div>
+      </div>
+      ${sea}`,
+    notes: "Scammers already use leaked data and cloned voices. We use the same tools, with consent, inside your own friend group, so the first time you meet this attack, it's a game, not a loss.",
+  },
+];
+
+// ---- Roles & devices ----------------------------------------------------------
+const ROLE_KEY = "hym-deck-roles";
+const defaultRoles = { A: { label: "Sam", serial: "" }, B: { label: "Paul", serial: "" } };
+let roles = loadRoles();
+let devices = [];
+const mirrors = new Map(); // serial -> PhoneMirror
+const lastScreen = new Map(); // serial -> detected screen
+
+function loadRoles() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(ROLE_KEY) || "null");
+    if (saved?.A && saved?.B) return saved;
+  } catch {}
+  return structuredClone(defaultRoles);
+}
+function saveRoles() {
+  try { localStorage.setItem(ROLE_KEY, JSON.stringify(roles)); } catch {}
+}
+const deviceFor = (role) => devices.find((d) => d.serial === roles[role]?.serial);
+
+async function refreshDevices() {
+  try {
+    const res = await fetch("/api/devices");
+    devices = res.ok ? await res.json() : [];
+  } catch {
+    devices = [];
+  }
+  // Auto-assign unassigned roles to free devices in serial order.
+  for (const role of ["A", "B"]) {
+    if (deviceFor(role)) continue;
+    const taken = new Set(["A", "B"].filter((r) => r !== role).map((r) => roles[r].serial));
+    const free = devices.find((d) => !taken.has(d.serial));
+    if (free && !roles[role].serial) roles[role].serial = free.serial;
+  }
+  // Start mirrors for assigned devices, stop the rest.
+  const wanted = new Set(["A", "B"].map((r) => deviceFor(r)?.serial).filter(Boolean));
+  for (const serial of wanted) {
+    if (!mirrors.has(serial)) mirrors.set(serial, new PhoneMirror(serial, { onState: () => updatePhoneStates() }));
+  }
+  for (const [serial, m] of mirrors) {
+    if (!wanted.has(serial)) { m.stop(); mirrors.delete(serial); }
+  }
+  renderDrawer();
+  mountPhones();
+}
+
+// ---- Rendering ---------------------------------------------------------------
+const stage = document.getElementById("stage");
+const slideEls = [];
+
+function demoHtml(s) {
+  const two = s.phones.length > 1;
+  const steps = `<ul class="steps ${two ? "inline" : ""}">${s.steps.map(([t, x]) => `<li><span class="t">${t}</span><span>${x}</span></li>`).join("")}</ul>`;
+  const unit = (role, i) => `
+    <div class="phone-unit ${two && i === 1 ? "mirror" : ""}" data-role="${role}">
+      <div class="phone-col">
+        <div class="phone-tag"><span class="who"><span class="live-dot"></span><span class="role-name"></span></span><span class="serial"></span></div>
+        <div class="phone"><div class="camera"></div><div class="screen"></div></div>
+      </div>
+      <div class="live-panel" data-tone="navy">
+        <div class="lp-head"><span class="lp-label"><span class="live-dot"></span><span class="lp-who"></span></span><span class="pill navy lp-app" style="font-size:14px;padding:6px 12px">LIVE</span></div>
+        <div class="lp-body"></div>
+      </div>
+    </div>`;
+  if (two) {
+    return `
+      <div class="demo two">
+        <div class="demo-head"><div><div class="kicker"><span class="dot"></span>${s.kicker}</div><h2>${s.title}</h2></div>${steps}</div>
+        <div class="phone-row">${s.phones.map(unit).join("")}</div>
+      </div>`;
+  }
+  return `
+    <div class="demo one">
+      <div class="demo-left"><div class="kicker"><span class="dot"></span>${s.kicker}</div><h2>${s.title}</h2>${steps}</div>
+      <div class="phone-row">${s.phones.map(unit).join("")}</div>
+    </div>`;
+}
+
+function renderSlides() {
+  const footer = document.getElementById("footer");
+  SLIDES.forEach((s, i) => {
+    const el = document.createElement("section");
+    el.className = `slide${s.dark ? " dark" : ""}`;
+    el.dataset.index = i;
+    el.innerHTML = s.demo ? demoHtml(s) : s.html();
+    stage.insertBefore(el, footer);
+    slideEls.push(el);
+  });
+  document.getElementById("footer-brand").innerHTML = `${I.logo}<span>HACKYOURMATES</span>`;
+}
+
+const placeholder = (role) => `
+  <div class="placeholder">${I.phone}
+    <b>Phone ${role} not connected</b>
+    <span>Start an emulator or plug in a phone<br>with USB debugging. Press D to assign.</span>
+  </div>`;
+
+function mountPhones() {
+  const slide = slideEls[current];
+  if (!slide) return;
+  const two = slide.querySelectorAll(".phone-unit").length > 1;
+  slide.querySelectorAll(".phone-unit").forEach((unit) => {
+    const role = unit.dataset.role;
+    const dev = deviceFor(role);
+    unit.querySelector(".role-name").textContent = `Phone ${role} · ${roles[role].label}`;
+    unit.querySelector(".lp-who").textContent = `On ${roles[role].label}'s screen`;
+    unit.querySelector(".serial").textContent = dev ? dev.serial : "offline";
+    // Size the phone from the device's aspect ratio.
+    const phone = unit.querySelector(".phone");
+    const H = two ? 700 : 820;
+    const ar = dev ? dev.width / dev.height : 1080 / 2400;
+    phone.style.height = `${H}px`;
+    phone.style.width = `${Math.round((H - 28) * ar + 28)}px`;
+    const screen = unit.querySelector(".screen");
+    const mirror = dev && mirrors.get(dev.serial);
+    if (mirror) {
+      if (mirror.canvas.parentElement !== screen) { screen.innerHTML = ""; screen.appendChild(mirror.canvas); }
+    } else if (!screen.querySelector(".placeholder")) {
+      screen.innerHTML = placeholder(role);
+    }
+    renderPanel(unit);
+  });
+  updatePhoneStates();
+}
+
+function updatePhoneStates() {
+  const slide = slideEls[current];
+  if (!slide) return;
+  slide.querySelectorAll(".phone-unit").forEach((unit) => {
+    const dev = deviceFor(unit.dataset.role);
+    const state = dev ? mirrors.get(dev.serial)?.state || "connecting" : "offline";
+    unit.querySelectorAll(".live-dot").forEach((d) => { d.className = `live-dot ${state}`; });
+  });
+}
+
+function renderPanel(unit) {
+  const role = unit.dataset.role;
+  const dev = deviceFor(role);
+  const panel = unit.querySelector(".live-panel");
+  const body = panel.querySelector(".lp-body");
+  const scr = dev ? lastScreen.get(dev.serial) : null;
+  const key = dev ? (scr ? `${scr.id}|${scr.detail || ""}` : "idle") : "offline";
+  if (body.dataset.key === key) return;
+
+  let html;
+  if (!dev) {
+    html = `<div class="lp-kicker">NO SIGNAL</div><h4>Phone ${role} is offline</h4><p class="lp-idle">The slide still works — connect a device any time and it appears here live.</p>`;
+  } else if (!scr) {
+    html = `<div class="lp-kicker">WATCHING</div><h4>Waiting for ${roles[role].label}</h4><p class="lp-idle">Bullet points follow the screen as the demo moves on.</p>`;
+  } else {
+    html = `
+      <div class="lp-kicker">${scr.kicker}</div>
+      <h4>${scr.title}</h4>
+      ${scr.detail ? `<div class="lp-detail"><span class="pill ${scr.tone}" style="font-size:15px">${escapeHtml(scr.detail)}</span></div>` : ""}
+      <ul>${scr.bullets.map((b) => `<li>${I.check}<span>${b}</span></li>`).join("")}</ul>`;
+  }
+  const first = !body.dataset.key;
+  body.dataset.key = key;
+  panel.dataset.tone = scr?.tone || "navy";
+  unit.querySelector(".phone").classList.toggle("calling", scr?.id === "call-ringing");
+  if (first) { body.innerHTML = html; return; }
+  body.classList.add("swap");
+  setTimeout(() => { body.innerHTML = html; body.classList.remove("swap"); }, 200);
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+}
+
+// ---- Screen polling (only phones on the visible slide) -------------------------
+async function pollScreens() {
+  const slide = slideEls[current];
+  const serials = slide
+    ? [...new Set([...slide.querySelectorAll(".phone-unit")].map((u) => deviceFor(u.dataset.role)?.serial).filter(Boolean))]
+    : [];
+  await Promise.all(serials.map(async (serial) => {
+    try {
+      const res = await fetch(`/api/screen/${encodeURIComponent(serial)}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.error) return;
+      const detected = detectScreen(data);
+      if (detected) lastScreen.set(serial, detected);
+    } catch {}
+  }));
+  slideEls[current]?.querySelectorAll(".phone-unit").forEach(renderPanel);
+  setTimeout(pollScreens, serials.length ? 1500 : 1000);
+}
+
+// ---- Navigation ----------------------------------------------------------------
+let current = 0;
+
+function go(n) {
+  current = Math.max(0, Math.min(SLIDES.length - 1, n));
+  slideEls.forEach((el, i) => {
+    el.classList.toggle("active", i === current);
+    el.classList.toggle("before", i < current);
+  });
+  stage.classList.toggle("on-dark", !!SLIDES[current].dark);
+  document.getElementById("counter").textContent = `${String(current + 1).padStart(2, "0")} / ${String(SLIDES.length).padStart(2, "0")}`;
+  document.getElementById("progress").style.width = `${((current + 1) / SLIDES.length) * 100}%`;
+  document.getElementById("notes").innerHTML = `<b>SPEAKER NOTES · ${current + 1}</b>${SLIDES[current].notes || ""}`;
+  history.replaceState(null, "", `#${current + 1}`);
+  mountPhones();
+}
+
+document.addEventListener("keydown", (e) => {
+  if (e.target.closest?.("input, select, textarea")) return;
+  const k = e.key;
+  if (["ArrowRight", "ArrowDown", "PageDown", " ", "Enter"].includes(k)) { e.preventDefault(); go(current + 1); }
+  else if (["ArrowLeft", "ArrowUp", "PageUp", "Backspace"].includes(k)) { e.preventDefault(); go(current - 1); }
+  else if (k === "Home") go(0);
+  else if (k === "End") go(SLIDES.length - 1);
+  else if (k === "f" || k === "F") document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+  else if (k === "d" || k === "D") document.getElementById("drawer").classList.toggle("open");
+  else if (k === "n" || k === "N") document.getElementById("notes").classList.toggle("open");
+  else if (k === "?") document.getElementById("help").classList.toggle("open");
+  else if (k === "Escape") ["drawer", "notes", "help"].forEach((id) => document.getElementById(id).classList.remove("open"));
+});
+
+function fit() {
+  const s = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
+  stage.style.transform = `translate(-50%, -50%) scale(${s})`;
+}
+window.addEventListener("resize", fit);
+window.addEventListener("hashchange", () => {
+  const n = (parseInt(location.hash.slice(1), 10) || 1) - 1;
+  if (n !== current) go(n);
+});
+
+// ---- Device drawer -----------------------------------------------------------
+function renderDrawer() {
+  const rows = document.getElementById("drawer-rows");
+  if (rows.contains(document.activeElement)) return; // don't clobber while editing
+  const opts = (sel) => [`<option value="">— none —</option>`, ...devices.map((d) => `<option value="${d.serial}" ${d.serial === sel ? "selected" : ""}>${d.serial} · ${escapeHtml(d.name)}</option>`)].join("");
+  rows.innerHTML = ["A", "B"].map((r) => `
+    <div class="row">
+      <label>Phone ${r}</label>
+      <input data-role="${r}" data-field="label" value="${escapeHtml(roles[r].label)}" placeholder="Name on stage">
+      <select data-role="${r}" data-field="serial">${opts(roles[r].serial)}</select>
+    </div>`).join("") + (devices.length ? "" : `<p class="hint">No devices found by <code>adb devices</code> yet.</p>`);
+}
+document.getElementById("drawer-rows").addEventListener("change", (e) => {
+  const { role, field } = e.target.dataset;
+  if (!role) return;
+  roles[role][field] = e.target.value;
+  if (field === "serial") {
+    const other = role === "A" ? "B" : "A";
+    if (e.target.value && roles[other].serial === e.target.value) roles[other].serial = ""; // swap-friendly
+    slideEls.forEach((s) => s.querySelectorAll(".lp-body").forEach((b) => delete b.dataset.key));
+  }
+  saveRoles();
+  e.target.blur();
+  refreshDevices();
+});
+
+// ---- Boot ---------------------------------------------------------------------
+renderSlides();
+fit();
+go(Math.max(0, (parseInt(location.hash.slice(1), 10) || 1) - 1));
+refreshDevices();
+setInterval(refreshDevices, 4000);
+pollScreens();
