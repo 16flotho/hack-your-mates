@@ -3,6 +3,7 @@ package com.hackyourmates.app.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -31,18 +33,20 @@ import com.hackyourmates.app.ui.components.DotGridBackground
 import com.hackyourmates.app.ui.components.MicIcon
 import com.hackyourmates.app.ui.components.OffsetShadowCard
 import com.hackyourmates.app.ui.components.SecurityButton
-import com.hackyourmates.app.ui.components.ShieldIcon
+import com.hackyourmates.app.ui.components.OnboardingProgress
+import com.hackyourmates.app.ui.components.TargetIcon
 import com.hackyourmates.app.ui.components.StatusPill
 import com.hackyourmates.app.ui.components.StatusPillKind
 import com.hackyourmates.app.ui.components.TopSecurityBar
+import com.hackyourmates.app.ui.theme.BriefingSubtitle
+import com.hackyourmates.app.ui.theme.Coral
 import com.hackyourmates.app.ui.theme.Ink
+import com.hackyourmates.app.ui.theme.Line
 import com.hackyourmates.app.ui.theme.Mint
 import com.hackyourmates.app.ui.theme.MonoTextStyles
 import com.hackyourmates.app.ui.theme.Muted
 import com.hackyourmates.app.ui.theme.Navy
 import com.hackyourmates.app.ui.theme.SunSoft
-import com.hackyourmates.app.ui.theme.Teal
-import com.hackyourmates.app.ui.theme.TealSoft
 import com.hackyourmates.app.ui.theme.White
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -63,9 +67,9 @@ fun PlanScreen(
     } ?: "Focus on fake university account notices and calls in a friend's voice."
     val recommendedChannels = ctx?.recommendedChannels ?: listOf("email")
     val channelLabel = if (recommendedChannels.contains("voice_call") || uiState.voiceConsent) {
-        "Email + voice call from you"
+        "Phishing emails + voice calls"
     } else {
-        "Email exercise"
+        "Phishing emails"
     }
     val voiceStatus = finish?.voiceCloneStatus ?: if (uiState.voiceConsent) "cloning" else "none"
 
@@ -82,60 +86,46 @@ fun PlanScreen(
                     .fillMaxSize()
                     .navigationBarsPadding()
                     .verticalScroll(rememberScrollState())
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
             ) {
+                OnboardingProgress(step = 3, complete = true)
+                Spacer(Modifier.height(24.dp))
+
+                // Briefing: the one dark hero on this screen
                 OffsetShadowCard(
+                    modifier = Modifier.fillMaxWidth(),
                     containerColor = Navy,
                     borderColor = Ink,
                     shadowOffset = 4.dp,
+                    cornerRadius = 12.dp,
+                    contentPadding = PaddingValues(20.dp),
                 ) {
                     Text(
-                        text = "TAILORED FROM YOUR INTERVIEW",
+                        text = "YOUR PLAN",
                         style = MonoTextStyles.Kicker,
                         color = Mint,
                     )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "Your plan",
-                        color = White,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 28.sp,
-                    )
                     Spacer(Modifier.height(8.dp))
                     Text(
+                        text = threatContext,
+                        color = White,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 26.sp,
+                        lineHeight = 30.sp,
+                        letterSpacing = (-0.5).sp,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
                         text = summary,
-                        color = White.copy(alpha = 0.88f),
+                        color = BriefingSubtitle,
                         fontSize = 15.sp,
                         lineHeight = 22.sp,
                     )
                 }
 
-                OffsetShadowCard(
-                    borderColor = Ink,
-                    shadowOffset = 3.dp,
-                ) {
-                    Text(
-                        text = "THREAT CONTEXT",
-                        style = MonoTextStyles.Kicker,
-                        color = Teal,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = threatContext,
-                        color = Navy,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 18.sp,
-                    )
+                Spacer(Modifier.height(24.dp))
 
-                    Spacer(Modifier.height(16.dp))
-
-                    Text(
-                        text = "SENDERS YOU TRUST, MOST LIKELY TO BE IMPERSONATED",
-                        style = MonoTextStyles.Kicker,
-                        color = Teal,
-                    )
-                    Spacer(Modifier.height(8.dp))
+                PlanRow(label = "Scammers will pretend to be") {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -157,77 +147,66 @@ fun PlanScreen(
                             }
                         }
                     }
-
-                    Spacer(Modifier.height(16.dp))
-
+                }
+                HorizontalDivider(color = Line, thickness = 1.5.dp)
+                PlanRow(label = "Training focus") {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            ShieldIcon(tint = Teal, size = 18.dp, checked = true)
-                            Column {
-                                Text(
-                                    text = "RECOMMENDED CHANNEL",
-                                    style = MonoTextStyles.Pill,
-                                    color = Muted,
-                                )
-                                Text(
-                                    text = channelLabel,
-                                    color = Navy,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 14.sp,
-                                )
-                            }
-                        }
+                        TargetIcon(tint = Coral, size = 18.dp)
+                        Text(
+                            text = channelLabel,
+                            color = Navy,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                        )
                     }
-
-                    Spacer(Modifier.height(14.dp))
-
+                }
+                HorizontalDivider(color = Line, thickness = 1.5.dp)
+                PlanRow(label = "Voice sample") {
+                    val (label, kind) = when (voiceStatus.lowercase()) {
+                        "ready" -> "READY" to StatusPillKind.Spotted
+                        "cloning", "pending", "processing" -> "CLONING" to StatusPillKind.Scheduled
+                        "failed" -> "UNAVAILABLE" to StatusPillKind.Failed
+                        else -> "OFF" to StatusPillKind.Waiting
+                    }
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(TealSoft)
-                            .border(1.5.dp, Ink, RoundedCornerShape(8.dp))
-                            .padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            MicIcon(tint = Navy, size = 18.dp)
-                            Text(
-                                text = "Voice sample status",
-                                color = Navy,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp,
-                            )
-                        }
-                        val (label, kind) = when (voiceStatus.lowercase()) {
-                            "ready" -> "READY" to StatusPillKind.Spotted
-                            "cloning", "pending", "processing" -> "CLONING IN BACKGROUND" to StatusPillKind.Scheduled
-                            "failed" -> "UNAVAILABLE" to StatusPillKind.Failed
-                            else -> "OPTED OUT" to StatusPillKind.Waiting
-                        }
+                        MicIcon(tint = Navy, size = 18.dp)
                         StatusPill(label = label, kind = kind)
                     }
                 }
 
+                Spacer(Modifier.height(24.dp))
+
                 SecurityButton(
-                    text = "Let's go",
+                    text = "Start training",
                     onClick = onLetsGo,
                     modifier = Modifier.fillMaxWidth(),
                     trailingIcon = { ArrowRightIcon(tint = White, size = 18.dp) },
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun PlanRow(label: String, content: @Composable () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 14.dp),
+    ) {
+        Text(
+            text = label,
+            color = Muted,
+            fontWeight = FontWeight.Bold,
+            fontSize = 13.sp,
+        )
+        Spacer(Modifier.height(8.dp))
+        content()
     }
 }

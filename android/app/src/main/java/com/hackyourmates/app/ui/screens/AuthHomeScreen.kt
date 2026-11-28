@@ -1,8 +1,5 @@
 package com.hackyourmates.app.ui.screens
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,10 +31,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hackyourmates.app.ui.AppUiState
@@ -50,7 +50,7 @@ import com.hackyourmates.app.ui.components.SecurityButton
 import com.hackyourmates.app.ui.components.SecurityButtonVariant
 import com.hackyourmates.app.ui.components.SecurityTextField
 import com.hackyourmates.app.ui.components.SettingsIcon
-import com.hackyourmates.app.ui.components.UsersIcon
+import com.hackyourmates.app.ui.theme.DisabledText
 import com.hackyourmates.app.ui.theme.Ink
 import com.hackyourmates.app.ui.theme.Line
 import com.hackyourmates.app.ui.theme.MonoTextStyles
@@ -80,89 +80,87 @@ fun AuthHomeScreen(
                 .navigationBarsPadding()
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+                .padding(horizontal = 20.dp, vertical = 12.dp),
         ) {
-            // Top bar with Server Tools gear button
+            // Wordmark + server tools
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "SECURITY DESK",
-                    style = MonoTextStyles.Kicker,
-                    color = Teal,
-                )
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(White)
-                        .border(BorderStroke(2.dp, Ink), RoundedCornerShape(8.dp))
-                        .clickable { showServerDialog = true },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    SettingsIcon(tint = Ink, size = 20.dp)
-                }
-            }
-
-            // Friendly security desk hero
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp, bottom = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                BrandMark(size = 64.dp, withShadow = true)
-                Spacer(Modifier.height(14.dp))
+                BrandMark(size = 32.dp)
+                Spacer(Modifier.width(10.dp))
                 Text(
                     text = "HackYourMates",
                     color = Navy,
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = 30.sp,
-                    letterSpacing = (-0.6).sp,
+                    fontSize = 17.sp,
+                    letterSpacing = (-0.34).sp,
+                    modifier = Modifier.weight(1f),
                 )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "Practice spotting real-feeling scams with friends you trust, in a safe consented group.",
-                    color = Muted,
-                    fontSize = 15.sp,
-                    lineHeight = 22.sp,
-                    textAlign = TextAlign.Center,
-                )
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { showServerDialog = true }
+                        .semantics {
+                            contentDescription = "Server and demo tools"
+                            role = Role.Button
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    SettingsIcon(tint = Muted, size = 20.dp)
+                }
             }
+
+            Spacer(Modifier.height(36.dp))
+
+            Text(
+                text = "Phish your friends.",
+                color = Navy,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 34.sp,
+                lineHeight = 38.sp,
+                letterSpacing = (-0.8).sp,
+            )
+            Text(
+                text = "Before scammers do.",
+                color = Teal,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 34.sp,
+                lineHeight = 38.sp,
+                letterSpacing = (-0.8).sp,
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = "Send practice scams inside a group that opted in. Spot theirs, fool yours, earn XP.",
+                color = Muted,
+                fontSize = 15.sp,
+                lineHeight = 22.sp,
+            )
+
+            Spacer(Modifier.height(28.dp))
 
             if (!uiState.bannerMessage.isNullOrBlank()) {
                 SecurityBanner(text = uiState.bannerMessage)
+                Spacer(Modifier.height(14.dp))
             }
             if (!uiState.errorMessage.isNullOrBlank()) {
                 SecurityBanner(text = uiState.errorMessage, isError = true)
+                Spacer(Modifier.height(14.dp))
             }
 
-            // Card 1: Join a group
+            // Primary path: open an invite
             OffsetShadowCard(
+                modifier = Modifier.fillMaxWidth(),
                 borderColor = Ink,
-                shadowOffset = 3.dp,
+                shadowOffset = 4.dp,
+                cornerRadius = 12.dp,
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    UsersIcon(tint = Teal, size = 20.dp)
-                    Text(
-                        text = "Join a group",
-                        color = Navy,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 19.sp,
-                    )
-                }
-                Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Got an invite link or code from a friend? Jump straight in without a password.",
-                    color = Muted,
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp,
+                    text = "Got an invite?",
+                    color = Navy,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 20.sp,
                 )
                 Spacer(Modifier.height(14.dp))
                 SecurityTextField(
@@ -175,57 +173,63 @@ fun AuthHomeScreen(
                 )
                 Spacer(Modifier.height(14.dp))
                 SecurityButton(
-                    text = "Open invite",
+                    text = "Join group",
                     onClick = { onOpenInvite(inviteCode.trim()) },
                     enabled = inviteCode.trim().isNotEmpty() && !uiState.isLoading,
                     modifier = Modifier.fillMaxWidth(),
-                    trailingIcon = { ArrowRightIcon(tint = White, size = 18.dp) },
+                    trailingIcon = {
+                        ArrowRightIcon(
+                            tint = if (inviteCode.isNotBlank()) White else DisabledText,
+                            size = 18.dp,
+                        )
+                    },
                 )
             }
 
-            // Card 2: Sign in
-            OffsetShadowCard(
-                borderColor = Line,
+            Spacer(Modifier.height(32.dp))
+
+            // Secondary path: sign back in
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                HorizontalDivider(color = Line, thickness = 2.dp, modifier = Modifier.weight(1f))
+                Text(
+                    text = "Already in a group?",
+                    color = Muted,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                )
+                HorizontalDivider(color = Line, thickness = 2.dp, modifier = Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(16.dp))
+            SecurityTextField(
+                value = email,
+                onValueChange = { email = it },
+                label = "Email",
+                placeholder = "you@uni.example",
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+            )
+            Spacer(Modifier.height(12.dp))
+            SecurityButton(
+                text = if (uiState.isLoading) "Signing in..." else "Sign in",
+                onClick = { onSignIn(email) },
+                enabled = email.isNotBlank() && !uiState.isLoading,
+                variant = SecurityButtonVariant.Secondary,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(4.dp))
+            // Saved demo account: Paul owns "Uni crew" and invites friends into it.
+            TextButton(
+                onClick = { onSignIn("paul@uni.example") },
+                enabled = !uiState.isLoading,
+                modifier = Modifier.align(Alignment.CenterHorizontally),
             ) {
                 Text(
-                    text = "Sign in",
-                    color = Navy,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 19.sp,
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "Already joined a group? Sign in with your email.",
-                    color = Muted,
-                    fontSize = 13.sp,
-                )
-                Spacer(Modifier.height(14.dp))
-                SecurityTextField(
-                    value = email,
-                    onValueChange = { email = it },
-                    label = "Email",
-                    placeholder = "paul@uni.example",
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                )
-                Spacer(Modifier.height(14.dp))
-                SecurityButton(
-                    text = if (uiState.isLoading) "Signing in..." else "Sign in",
-                    onClick = { onSignIn(email) },
-                    enabled = email.isNotBlank() && !uiState.isLoading,
-                    variant = SecurityButtonVariant.Secondary,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(10.dp))
-                // Saved demo account: Paul owns "Uni crew" and invites friends into it.
-                SecurityButton(
-                    text = "Continue as Paul (demo inviter)",
-                    onClick = { onSignIn("paul@uni.example") },
-                    enabled = !uiState.isLoading,
-                    variant = SecurityButtonVariant.Secondary,
-                    modifier = Modifier.fillMaxWidth(),
+                    text = "Demo: continue as Paul",
+                    color = Teal,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
                 )
             }
-
             Spacer(Modifier.height(12.dp))
         }
     }

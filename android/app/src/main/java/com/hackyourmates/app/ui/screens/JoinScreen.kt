@@ -1,23 +1,21 @@
 package com.hackyourmates.app.ui.screens
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -27,7 +25,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -35,17 +32,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hackyourmates.app.ui.AppUiState
 import com.hackyourmates.app.ui.components.ArrowRightIcon
+import com.hackyourmates.app.ui.components.CodeTag
+import com.hackyourmates.app.ui.components.ConsentSwitchRow
 import com.hackyourmates.app.ui.components.DotGridBackground
-import com.hackyourmates.app.ui.components.ConsentToggleCard
 import com.hackyourmates.app.ui.components.OffsetShadowCard
+import com.hackyourmates.app.ui.components.OnboardingProgress
 import com.hackyourmates.app.ui.components.SecurityBanner
 import com.hackyourmates.app.ui.components.SecurityButton
 import com.hackyourmates.app.ui.components.SecurityButtonVariant
 import com.hackyourmates.app.ui.components.SecurityTextField
 import com.hackyourmates.app.ui.components.ShieldIcon
 import com.hackyourmates.app.ui.components.TopSecurityBar
+import com.hackyourmates.app.ui.theme.DisabledText
 import com.hackyourmates.app.ui.theme.Ink
-import com.hackyourmates.app.ui.theme.MonoTextStyles
+import com.hackyourmates.app.ui.theme.Line
 import com.hackyourmates.app.ui.theme.Muted
 import com.hackyourmates.app.ui.theme.Navy
 import com.hackyourmates.app.ui.theme.SunSoft
@@ -73,6 +73,7 @@ fun JoinScreen(
     val info = uiState.inviteInfo
     val ownerName = info?.ownerName?.takeIf { it.isNotBlank() } ?: "Paul"
     val groupName = info?.groupName?.takeIf { it.isNotBlank() } ?: "Uni crew"
+    val memberCount = info?.memberCount ?: 0
 
     DotGridBackground {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -84,49 +85,59 @@ fun JoinScreen(
                     .navigationBarsPadding()
                     .imePadding()
                     .verticalScroll(rememberScrollState())
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
             ) {
+                OnboardingProgress(step = 1)
+                Spacer(Modifier.height(24.dp))
+
                 when {
                     uiState.inviteLoading -> {
-                        OffsetShadowCard(borderColor = Ink, shadowOffset = 3.dp) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                CircularProgressIndicator(color = Teal, strokeWidth = 3.dp)
-                                Text(
-                                    text = "Checking invite $inviteCode...",
-                                    color = Navy,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 32.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            CircularProgressIndicator(
+                                color = Teal,
+                                strokeWidth = 3.dp,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            Spacer(Modifier.size(12.dp))
+                            Text(
+                                text = "Checking invite ${inviteCode.uppercase()}",
+                                color = Navy,
+                                fontWeight = FontWeight.Bold,
+                            )
                         }
                     }
 
                     uiState.inviteError != null -> {
-                        OffsetShadowCard(borderColor = Ink, shadowOffset = 3.dp) {
+                        OffsetShadowCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            borderColor = Ink,
+                            shadowOffset = 4.dp,
+                            cornerRadius = 12.dp,
+                        ) {
+                            CodeTag(text = inviteCode.uppercase())
+                            Spacer(Modifier.height(10.dp))
                             Text(
-                                text = "INVITE CHECK",
-                                style = MonoTextStyles.Kicker,
-                                color = Teal,
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = "This invite has expired",
+                                text = "This invite doesn't work",
                                 color = Navy,
                                 fontWeight = FontWeight.ExtraBold,
-                                fontSize = 24.sp,
+                                fontSize = 22.sp,
                             )
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(6.dp))
                             Text(
                                 text = uiState.inviteError,
                                 color = Muted,
                                 fontSize = 14.sp,
+                                lineHeight = 20.sp,
                             )
                             Spacer(Modifier.height(16.dp))
                             SecurityButton(
-                                text = "Back to sign in",
+                                text = "Try another code",
                                 onClick = onBack,
                                 variant = SecurityButtonVariant.Secondary,
                                 modifier = Modifier.fillMaxWidth(),
@@ -135,61 +146,51 @@ fun JoinScreen(
                     }
 
                     else -> {
-                        // Invite header card
-                        OffsetShadowCard(
-                            containerColor = SunSoft,
-                            borderColor = Ink,
-                            shadowOffset = 3.dp,
+                        // Invite header: plain text on the grid, no box
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = "GROUP INVITE",
-                                    style = MonoTextStyles.Kicker,
-                                    color = Teal,
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(White)
-                                        .border(1.5.dp, Ink, RoundedCornerShape(6.dp))
-                                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                                ) {
-                                    Text(
-                                        text = inviteCode.uppercase(),
-                                        style = MonoTextStyles.Pill,
-                                        color = Navy,
-                                    )
-                                }
-                            }
-                            Spacer(Modifier.height(8.dp))
+                            CodeTag(text = inviteCode.uppercase(), background = SunSoft)
                             Text(
-                                text = "Join $ownerName's group: $groupName",
-                                color = Navy,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 24.sp,
-                                lineHeight = 29.sp,
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = "Practice spotting phishing emails and voice scams together. Three quick fields, no password needed.",
-                                color = Ink,
-                                fontSize = 14.sp,
-                                lineHeight = 20.sp,
+                                text = buildString {
+                                    append("from $ownerName")
+                                    if (memberCount > 0) append(" · $memberCount members")
+                                },
+                                color = Muted,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
                             )
                         }
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = "Join $groupName",
+                            color = Navy,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 30.sp,
+                            lineHeight = 34.sp,
+                            letterSpacing = (-0.6).sp,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "No password. Just tell the crew who you are.",
+                            color = Muted,
+                            fontSize = 15.sp,
+                            lineHeight = 21.sp,
+                        )
+
+                        Spacer(Modifier.height(20.dp))
 
                         if (!uiState.errorMessage.isNullOrBlank()) {
                             SecurityBanner(text = uiState.errorMessage, isError = true)
+                            Spacer(Modifier.height(14.dp))
                         }
 
-                        // Passwordless registration card (Name, Email, Phone optional)
                         OffsetShadowCard(
+                            modifier = Modifier.fillMaxWidth(),
                             borderColor = Ink,
-                            shadowOffset = 3.dp,
+                            shadowOffset = 4.dp,
+                            cornerRadius = 12.dp,
                         ) {
                             SecurityTextField(
                                 value = name,
@@ -210,40 +211,41 @@ fun JoinScreen(
                             SecurityTextField(
                                 value = phone,
                                 onValueChange = { phone = it },
-                                label = "Phone number (optional)",
+                                label = "Phone (optional)",
                                 placeholder = "+49 170 0000000",
-                                hint = "Stored on your profile for group exercises; never shared outside your group.",
+                                hint = "Only visible inside your group.",
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                             )
-                            Spacer(Modifier.height(18.dp))
-                            ConsentToggleCard(
-                                title = "Receive practice attacks from this group",
-                                description = "Friends in $groupName can send you simulated phishing emails to test your scam radar. Optional, off by default, and you can change it anytime.",
+
+                            Spacer(Modifier.height(16.dp))
+                            HorizontalDivider(color = Line, thickness = 1.5.dp)
+                            Spacer(Modifier.height(10.dp))
+
+                            ConsentSwitchRow(
+                                title = "Let my mates test me",
+                                description = "People in $groupName can send you practice phishing emails. Off by default, change it anytime.",
                                 checked = attackOptIn,
                                 onCheckedChange = { attackOptIn = it },
-                                icon = { ShieldIcon(tint = if (attackOptIn) Teal else Ink, size = 22.dp, checked = true) },
+                                icon = {
+                                    ShieldIcon(
+                                        tint = if (attackOptIn) Teal else Muted,
+                                        size = 22.dp,
+                                        checked = attackOptIn,
+                                    )
+                                },
                             )
-                            Spacer(Modifier.height(18.dp))
+
+                            Spacer(Modifier.height(16.dp))
+                            val canSubmit = name.isNotBlank() && email.isNotBlank() && !uiState.isLoading
                             SecurityButton(
-                                text = if (uiState.isLoading) "Joining..." else "Let's start",
+                                text = if (uiState.isLoading) "Joining..." else "Join $groupName",
                                 onClick = { onSubmitJoin(name, email, phone.ifBlank { null }, attackOptIn) },
-                                enabled = name.isNotBlank() && email.isNotBlank() && !uiState.isLoading,
+                                enabled = canSubmit,
                                 modifier = Modifier.fillMaxWidth(),
-                                trailingIcon = { ArrowRightIcon(tint = White, size = 18.dp) },
+                                trailingIcon = {
+                                    ArrowRightIcon(tint = if (canSubmit) White else DisabledText, size = 18.dp)
+                                },
                             )
-                            Spacer(Modifier.height(12.dp))
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                ShieldIcon(tint = Teal, size = 16.dp, checked = true)
-                                Text(
-                                    text = "Joining a group only opts you into practice attacks if you switch the option above on.",
-                                    color = Muted,
-                                    fontSize = 12.sp,
-                                    lineHeight = 17.sp,
-                                )
-                            }
                         }
                     }
                 }
