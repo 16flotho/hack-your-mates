@@ -199,6 +199,7 @@ export const SCREENS = [
   },
   {
     id: "bites",
+    idle: true,
     tone: "sun",
     kicker: "LIVE BITES",
     title: "Bait is in the water",
@@ -306,6 +307,7 @@ export const SCREENS = [
   },
   {
     id: "home",
+    idle: true,
     tone: "navy",
     kicker: "HOME SCREEN",
     title: "Standing by",
@@ -314,6 +316,7 @@ export const SCREENS = [
   },
   {
     id: "other-app",
+    idle: true,
     tone: "navy",
     kicker: "OTHER APP",
     title: "Outside HackYourMates",

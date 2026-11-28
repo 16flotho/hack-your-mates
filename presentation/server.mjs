@@ -180,15 +180,20 @@ async function dumpScreen(serial) {
   return { package: pkg, texts, at: Date.now() };
 }
 
-async function topPackage(serial) {
-  const out = await adb(["-s", serial, "shell", "dumpsys activity activities | grep -m1 topResumedActivity"], { timeout: 4000 });
-  return out.match(/ u\d+ ([\w.]+)\//)?.[1] || "";
+// Foreground app + whether the screen is on, in one adb round trip.
+async function topState(serial) {
+  const out = await adb(
+    ["-s", serial, "shell", "dumpsys activity activities | grep -m1 topResumedActivity; dumpsys power | grep -m1 mWakefulness="],
+    { timeout: 4000 },
+  );
+  const wake = out.match(/mWakefulness=(\w+)/)?.[1];
+  return { top: out.match(/ u\d+ ([\w.]+)\//)?.[1] || "", awake: wake ? wake === "Awake" : null };
 }
 
 function watch(serial) {
   let w = watchers.get(serial);
   if (!w) {
-    w = { wantedUntil: 0, dump: null, top: "", running: false };
+    w = { wantedUntil: 0, dump: null, top: "", awake: null, running: false };
     watchers.set(serial, w);
   }
   w.wantedUntil = Date.now() + 15000;
@@ -202,7 +207,7 @@ function watch(serial) {
     };
     const topLoop = async () => {
       while (Date.now() < w.wantedUntil) {
-        try { w.top = await topPackage(serial); } catch {}
+        try { Object.assign(w, await topState(serial)); } catch {}
         await sleep(700);
       }
     };
@@ -217,7 +222,7 @@ function screen(serial) {
   const pkg = w.top || dump?.package || "";
   // If the foreground app changed since the last dump, its texts are stale.
   const fresh = dump && (!w.top || !dump.package || dump.package === w.top);
-  return { serial, package: pkg, texts: fresh ? dump.texts : [], age: dump ? Date.now() - dump.at : null };
+  return { serial, package: pkg, awake: w.awake, texts: fresh ? dump.texts : [], age: dump ? Date.now() - dump.at : null };
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

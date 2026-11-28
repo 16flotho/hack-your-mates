@@ -1,6 +1,6 @@
 # Pitch deck with live phones
 
-A browser slide deck in the app's "friendly security desk" style. Demo slides mirror the connected Android phones (emulators, USB, or wireless debugging) live, and a panel next to each phone explains what is on its screen right now.
+A browser slide deck in the app's "friendly security desk" style. One live demo slide shows both phones (emulators, USB, or wireless debugging) at full height, with a panel next to each phone that explains what is on its screen right now. A phone where nothing is happening is greyed out: screen off, home screen, another app, or waiting for the bait to land.
 
 ## Fast setup
 
@@ -41,7 +41,7 @@ Phones are assigned automatically in `adb devices` order; use `D` to change it (
 
 ## Sound
 
-Tick **Play this phone's sound on this computer** in the `D` panel for a phone. Its whole audio output (ringtone, the cloned-voice call, interview questions) then plays on the laptop, so it reaches the venue speakers through the laptop's audio out. A speaker badge next to the phone name shows the state: teal = playing, yellow = starting, grey = muted, coral = failed (hover for the reason; it retries every 3 s).
+Sound is on by default for both phones; untick **Play this phone's sound on this computer** in the `D` panel to turn it off for one. A phone's whole audio output (ringtone, the cloned-voice call, interview questions) then plays on the laptop, so it reaches the venue speakers through the laptop's audio out. A speaker badge next to the phone name shows the state: teal = playing, yellow = starting, grey = muted, coral = failed (hover for the reason; it retries every 3 s).
 
 - While sound is forwarded, the phone's own speaker is silent, so there is no echo between the phone and the hall speakers.
 - Needs Android 11 or newer and an unlocked phone when the sound starts.
@@ -56,7 +56,8 @@ Tick **Play this phone's sound on this computer** in the `D` panel for a phone. 
   - `/api/screen/:serial` returns the visible texts (`uiautomator dump`) and the foreground app (`dumpsys activity`).
   - `/api/audio` starts and stops `scrcpy --no-video --no-window` per phone, as the deck asks.
 - `screens.js` maps those texts to a screen (incoming call, "You got phished!", debrief, mail app, …) with a title and bullet points. To add or reword a screen, edit its entry; the first match wins.
-- `deck.js` has the slide content (`SLIDES`). Demo slides set `phones: ["A"]` or `["A", "B"]`.
+- `deck.js` has the slide content (`SLIDES`). The live demo slide is the one with `demo: true` (`bare: true` hides the footer).
+- A screen entry in `screens.js` with `idle: true` greys its phone out. The server also reports whether the screen is on (`dumpsys power`).
 
 ## Limits
 

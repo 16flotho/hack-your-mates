@@ -87,58 +87,11 @@ const SLIDES = [
     notes: "Three steps: learn, attack your friends, debrief. Everything is opt-in and stays inside the group.",
   },
   {
+    // Live demo: both phones as big as possible, nothing else on the slide.
     demo: true,
-    kicker: "Live demo · 1",
-    title: "Joining in under a minute",
-    phones: ["A"],
-    steps: [
-      ["0:15", "Tap Paul's invite link in WhatsApp"],
-      ["0:25", "Name, email, phone — no password"],
-      ["0:40", "Two separate opt-ins: attacks & voice clone"],
-      ["0:50", "Voice interview: ~25 s of talking"],
-      ["1:15", "Personal training plan"],
-    ],
-    notes: "My friend Paul already uses HackYourMates. He invited me. Three fields, that's it. Before anything else: consent. From that 30-second chat, the app built my training plan — and a voice sample.",
-  },
-  {
-    demo: true,
-    kicker: "Live demo · 2",
-    title: "Learn first, then hack your mates",
-    phones: ["A"],
-    steps: [
-      ["1:25", "MOD 01: two quick questions → Secured"],
-      ["1:40", "MSN 02 “Hack your mates” unlocks"],
-      ["1:45", "Bait pre-selected from the interview"],
-      ["1:50", "Email + call in my cloned voice → Launch"],
-      ["1:55", "Casting the bait, live bites"],
-    ],
-    notes: "First I learn the basics. Short, playful, two minutes a day. Now the fun part: I hack my mates.",
-  },
-  {
-    demo: true,
-    kicker: "Live demo · 3",
-    title: "The attack lands",
+    bare: true,
     phones: ["A", "B"],
-    steps: [
-      ["2:05", "Paul's phone rings — it's “Sam”"],
-      ["2:10", "Cloned voice asks about the uni email"],
-      ["2:25", "Paul opens the mail, taps Log in"],
-      ["2:35", "You got phished!"],
-    ],
-    notes: "That's not me talking. That's my voice, cloned from the interview, a minute ago. It looks right. It feels urgent. And a friend just told him about it. (Pause, let the room react.)",
-  },
-  {
-    demo: true,
-    kicker: "Live demo · 4",
-    title: "Learning from the bait",
-    phones: ["B", "A"],
-    steps: [
-      ["2:45", "Tap the red flags in the real email"],
-      ["3:15", "Why it worked on you"],
-      ["3:20", "What to do next time"],
-      ["3:25", "Sam sees how many friends fell for it"],
-    ],
-    notes: "Instead of a scolding, Paul learns from the exact email that fooled him. And Sam sees: two of five friends fell for it.",
+    notes: "Join: “My friend Paul invited me. Three fields. Consent first. From a 30-second chat the app built my plan — and a voice sample.” · Learn & launch: “Two minutes of learning, then I hack my mates.” · Call: “That's not me talking. That's my voice, cloned a minute ago.” · Phished: (pause) · Debrief: “Paul learns from the exact email that fooled him.”",
   },
   {
     html: () => `
@@ -193,11 +146,12 @@ const SLIDES = [
 
 // ---- Roles & devices ----------------------------------------------------------
 const ROLE_KEY = "hym-deck-roles";
-const defaultRoles = { A: { label: "Sam", serial: "", audio: false }, B: { label: "Paul", serial: "", audio: false } };
+const defaultRoles = { A: { label: "Sam", serial: "", audio: true }, B: { label: "Paul", serial: "", audio: true } };
 let roles = loadRoles();
 let devices = [];
 const mirrors = new Map(); // serial -> PhoneMirror
 const lastScreen = new Map(); // serial -> detected screen
+const lastAwake = new Map(); // serial -> screen on?
 let audioState = { available: false, devices: {} }; // from /api/audio
 let muted = false; // M key: silence all phones without touching the per-phone switches
 
@@ -247,31 +201,20 @@ const stage = document.getElementById("stage");
 const slideEls = [];
 
 function demoHtml(s) {
-  const two = s.phones.length > 1;
-  const steps = `<ul class="steps ${two ? "inline" : ""}">${s.steps.map(([t, x]) => `<li><span class="t">${t}</span><span>${x}</span></li>`).join("")}</ul>`;
+  // Phone A: panel | phone   ·   Phone B: phone | panel  (phones meet in the middle)
   const unit = (role, i) => `
-    <div class="phone-unit ${two && i === 1 ? "mirror" : ""}" data-role="${role}">
-      <div class="phone-col">
-        <div class="phone-tag"><span class="who"><span class="live-dot"></span><span class="role-name"></span><span class="audio-ind" hidden></span></span><span class="serial"></span></div>
-        <div class="phone"><div class="camera"></div><div class="screen"></div></div>
-      </div>
+    <div class="phone-unit ${i === 0 ? "left" : "right"}" data-role="${role}">
       <div class="live-panel" data-tone="navy">
-        <div class="lp-head"><span class="lp-label"><span class="live-dot"></span><span class="lp-who"></span></span><span class="pill navy lp-app" style="font-size:14px;padding:6px 12px">LIVE</span></div>
+        <div class="lp-head">
+          <span class="lp-label"><span class="live-dot"></span><span class="lp-who"></span></span>
+          <span class="audio-ind" hidden></span>
+        </div>
+        <div class="lp-device"></div>
         <div class="lp-body"></div>
       </div>
+      <div class="phone"><div class="camera"></div><div class="screen"></div></div>
     </div>`;
-  if (two) {
-    return `
-      <div class="demo two">
-        <div class="demo-head"><div><div class="kicker"><span class="dot"></span>${s.kicker}</div><h2>${s.title}</h2></div>${steps}</div>
-        <div class="phone-row">${s.phones.map(unit).join("")}</div>
-      </div>`;
-  }
-  return `
-    <div class="demo one">
-      <div class="demo-left"><div class="kicker"><span class="dot"></span>${s.kicker}</div><h2>${s.title}</h2>${steps}</div>
-      <div class="phone-row">${s.phones.map(unit).join("")}</div>
-    </div>`;
+  return `<div class="phones-stage">${s.phones.map(unit).join("")}</div>`;
 }
 
 function renderSlides() {
@@ -296,18 +239,16 @@ const placeholder = (role) => `
 function mountPhones() {
   const slide = slideEls[current];
   if (!slide) return;
-  const two = slide.querySelectorAll(".phone-unit").length > 1;
   slide.querySelectorAll(".phone-unit").forEach((unit) => {
     const role = unit.dataset.role;
     const dev = deviceFor(role);
-    unit.querySelector(".role-name").textContent = `Phone ${role} · ${roles[role].label}`;
-    unit.querySelector(".lp-who").textContent = `On ${roles[role].label}'s screen`;
-    const tag = unit.querySelector(".serial");
+    unit.querySelector(".lp-who").textContent = `${roles[role].label}'s phone`;
+    const tag = unit.querySelector(".lp-device");
     tag.textContent = dev ? prettyName(dev) : "offline";
     tag.title = dev ? dev.serial : "";
-    // Size the phone from the device's aspect ratio.
+    // Size the phone from the device's aspect ratio, at (almost) full slide height.
     const phone = unit.querySelector(".phone");
-    const H = two ? 680 : 830;
+    const H = 1016;
     const ar = dev ? dev.width / dev.height : 1080 / 2400;
     phone.style.height = `${H}px`;
     phone.style.width = `${Math.round((H - 28) * ar + 28)}px`;
@@ -363,11 +304,18 @@ function renderPanel(unit) {
   const panel = unit.querySelector(".live-panel");
   const body = panel.querySelector(".lp-body");
   const scr = dev ? lastScreen.get(dev.serial) : null;
-  const key = dev ? (scr ? `${scr.id}|${scr.detail || ""}` : "idle") : "offline";
+  const asleep = dev && lastAwake.get(dev.serial) === false;
+  // Grey the phone out while nothing happens on it: offline, screen off, home
+  // screen, another app, or waiting for the bait to land.
+  const idle = !dev || asleep || !!scr?.idle;
+  unit.classList.toggle("idle", idle);
+  const key = dev ? (asleep ? "asleep" : scr ? `${scr.id}|${scr.detail || ""}` : "watching") : "offline";
   if (body.dataset.key === key) return;
 
   let html;
-  if (!dev) {
+  if (asleep) {
+    html = `<div class="lp-kicker">STANDBY</div><h4>Screen is off</h4><p class="lp-idle">Waiting for ${roles[role].label}'s next move.</p>`;
+  } else if (!dev) {
     html = `<div class="lp-kicker">NO SIGNAL</div><h4>Phone ${role} is offline</h4><p class="lp-idle">The slide still works — connect a device any time and it appears here live.</p>`;
   } else if (!scr) {
     html = `<div class="lp-kicker">WATCHING</div><h4>Waiting for ${roles[role].label}</h4><p class="lp-idle">Bullet points follow the screen as the demo moves on.</p>`;
@@ -403,6 +351,7 @@ async function pollScreens() {
       if (!res.ok) return;
       const data = await res.json();
       if (data.error) return;
+      if (typeof data.awake === "boolean") lastAwake.set(serial, data.awake);
       const detected = detectScreen(data);
       if (detected) lastScreen.set(serial, detected);
     } catch {}
@@ -421,6 +370,7 @@ function go(n) {
     el.classList.toggle("before", i < current);
   });
   stage.classList.toggle("on-dark", !!SLIDES[current].dark);
+  stage.classList.toggle("bare", !!SLIDES[current].bare);
   document.getElementById("counter").textContent = `${String(current + 1).padStart(2, "0")} / ${String(SLIDES.length).padStart(2, "0")}`;
   document.getElementById("progress").style.width = `${((current + 1) / SLIDES.length) * 100}%`;
   document.getElementById("notes").innerHTML = `<b>SPEAKER NOTES · ${current + 1}</b>${SLIDES[current].notes || ""}`;
