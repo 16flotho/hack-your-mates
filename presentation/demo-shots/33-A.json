@@ -1,0 +1,13 @@
+{
+  "package": "com.hackyourmates.app",
+  "awake": true,
+  "texts": [
+    "HACKYOURMATES EXERCISE",
+    "You got phished!",
+    "Jonas got you, with an email and a call in Jonas's voice.",
+    "Let's see why"
+  ],
+  "device": "emulator-5554",
+  "width": 1080,
+  "height": 2400
+}

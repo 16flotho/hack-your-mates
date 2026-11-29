@@ -721,32 +721,12 @@ h2 { font-size: 72px; line-height: 1.06; margin-top: 22px; }
 .live-panel[data-tone="sun"] { box-shadow: 4px 4px 0 var(--sun); }
 .live-panel .lp-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .live-panel .lp-label { font: 700 15px/1 var(--mono); letter-spacing: 0.06em; color: var(--muted); display: flex; gap: 10px; align-items: center; }
-.live-panel .lp-body { transition: opacity 0.25s ease, transform 0.25s ease; }
+.live-panel .lp-body { margin-top: 18px; padding-top: 18px; border-top: 1.5px dashed var(--line); transition: opacity 0.25s ease, transform 0.25s ease; }
 .live-panel .lp-body.swap { opacity: 0; transform: translateY(8px); }
-.live-panel .lp-kicker {
-  margin-top: 18px;
-  padding-top: 16px;
-  border-top: 1.5px dashed var(--line);
-  font: 700 15px/1.2 var(--mono);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--teal);
-}
-.live-panel[data-tone="coral"] .lp-kicker { color: var(--coral); }
-.live-panel[data-tone="sun"] .lp-kicker { color: var(--sun-text); }
-.live-panel[data-tone="navy"] .lp-kicker { color: var(--blue-text); }
-.live-panel h4 { margin: 10px 0 0; font-size: 30px; font-weight: 800; line-height: 1.15; color: var(--navy); letter-spacing: -0.02em; }
-.live-panel .lp-detail { margin-top: 12px; }
-.live-panel .pill {
-  padding: 5px 10px;
-  border-radius: 5px;
-  border: none;
-  font: 700 13px/1.2 var(--mono);
-  letter-spacing: 0.05em;
-}
-.live-panel ul { list-style: none; padding: 0; margin: 18px 0 0; display: flex; flex-direction: column; gap: 12px; }
-.live-panel li { display: grid; grid-template-columns: 22px 1fr; gap: 12px; font-size: 20px; line-height: 1.4; color: var(--ink); }
-.live-panel li svg { width: 22px; height: 22px; margin-top: 3px; color: var(--teal); }
+.live-panel h4 { margin: 0; font-size: 34px; font-weight: 800; line-height: 1.12; color: var(--navy); letter-spacing: -0.02em; }
+.live-panel ul { list-style: none; padding: 0; margin: 20px 0 0; display: flex; flex-direction: column; gap: 14px; }
+.live-panel li { display: grid; grid-template-columns: 26px 1fr; gap: 12px; font-size: 25px; line-height: 1.3; color: var(--ink); }
+.live-panel li svg { width: 26px; height: 26px; margin-top: 3px; color: var(--teal); }
 .live-panel[data-tone="coral"] li svg { color: var(--coral); }
 .live-panel[data-tone="sun"] li svg { color: var(--sun); }
 .live-panel[data-tone="navy"] li svg { color: var(--blue-text); }
@@ -796,6 +776,13 @@ h2 { font-size: 72px; line-height: 1.06; margin-top: 22px; }
 
 #help { position: fixed; left: 24px; top: 24px; z-index: 40; background: rgba(255,255,255,0.96); border: 2px solid var(--ink); border-radius: 14px; padding: 14px 18px; font-size: 14px; line-height: 1.9; display: none; }
 #help.open { display: block; }
+#toast {
+  position: fixed; left: 50%; top: 24px; transform: translateX(-50%); z-index: 45;
+  background: rgba(255,255,255,0.96); border: 2px solid var(--ink); border-radius: 14px;
+  padding: 10px 18px; font: 600 15px var(--sans); color: var(--navy); display: none; max-width: 80vw;
+}
+#toast.open { display: block; }
+#toast.error { border-color: var(--coral); color: var(--coral); }
 
 @media (prefers-reduced-motion: reduce) {
   .slide, .slide.active { transition: opacity 0.2s ease; transform: none; }
@@ -836,8 +823,7 @@ h2 { font-size: 72px; line-height: 1.06; margin-top: 22px; }
 .phone-unit.right { flex-direction: row-reverse; }
 .phones-stage .phone { flex: none; }
 .phones-stage .live-panel { width: 390px; padding: 22px 24px 24px; }
-.live-panel .lp-device { margin-top: 6px; font: 700 13px/1.3 var(--mono); letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.live-panel .lp-who { font-family: var(--sans); font-weight: 800; font-size: 19px; letter-spacing: -0.02em; color: var(--navy); }
+.live-panel .lp-who { font-family: var(--sans); font-weight: 800; font-size: 26px; line-height: 1.1; letter-spacing: -0.02em; color: var(--navy); }
 .phone-unit.idle { filter: grayscale(1); opacity: 0.42; }
 .phone-unit.idle .phone { box-shadow: 6px 6px 0 var(--muted); }
 .phone-unit.idle .live-panel { border-color: var(--line); box-shadow: none; }

@@ -1,0 +1,18 @@
+{
+  "package": "com.hackyourmates.app",
+  "awake": true,
+  "texts": [
+    "Go back",
+    "HackYourMates",
+    "Tom",
+    "Go to home",
+    "STEP 3 / 3",
+    "What to do next time",
+    "A friend calls about an urgent email you both got. What now?",
+    "Open the link",
+    "Visit the official site yourself and ask your friend on a number you know"
+  ],
+  "device": "emulator-5554",
+  "width": 1080,
+  "height": 2400
+}

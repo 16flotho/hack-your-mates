@@ -1,0 +1,23 @@
+{
+  "package": "com.hackyourmates.app",
+  "awake": true,
+  "texts": [
+    "Go back",
+    "HackYourMates",
+    "Tom",
+    "Go to home",
+    "STEP 2 / 3",
+    "Why it worked on you",
+    "TRICK 2 / 3",
+    "Jonas's voice, a message from your friend",
+    "A friend asking is harder to doubt than a stranger.",
+    "TRICK 3 / 3",
+    "\"Within 24 hours\"",
+    "Pressure pushes you to tap before verifying the domain.",
+    "Next trick",
+    "Continue"
+  ],
+  "device": "emulator-5554",
+  "width": 1080,
+  "height": 2400
+}

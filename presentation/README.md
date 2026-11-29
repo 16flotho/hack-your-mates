@@ -36,8 +36,22 @@ To run the deck without the checks: `node presentation/server.mjs` (→ http://l
 | `D` | Phone setup: pick which device is Phone A / Phone B, the name shown, and whether its sound plays |
 | `M` | Mute / unmute all phone sound |
 | `N` | Speaker notes (lines from `docs/ DEMO-PITCH.md`) |
+| `S` / `X` | On the demo slide: record both phones as the next rehearsal step / drop the last step |
+| `.` / `,` | On the demo slide: step forward / back through the recorded steps (back past the first returns to the live phones) |
 
 Phones are assigned automatically in `adb devices` order; use `D` to change it (it is remembered in the browser). Phones can be plugged in or unplugged while the deck runs. A missing phone shows a placeholder, and a phone whose screen is off shows "Waiting for the picture".
+
+## Rehearsal recordings
+
+The demo slide can replay a recorded walk-through when the phones aren't at hand. Recording and replay use the same data as the live demo, so the panels read exactly the same.
+
+1. Connect both phones with a current debug build and open the demo slide.
+2. Walk through the demo. At each moment you want to keep, press `S`. The server saves each phone's screenshot plus the exact state `/api/screen` returned (foreground app, screen on/off, the app's logcat texts) to `demo-shots/NN-A.png` / `NN-A.json`, and appends the step to `demo-shots/steps.json`. A phone that didn't change since the last step reuses its files.
+3. The toast names the panel each phone will show. "no panel match" means `screens.js` doesn't recognise that screen, so replay (and live) keeps the previous panel. `X` drops the last step if you pressed `S` at the wrong moment.
+
+On the slide, `.` replaces the live phones with step 1, then 2, and so on; `,` goes back, and from step 1 back to the live phones. Leaving the slide returns to live. Replay runs each recorded state through `detectScreen` and the same panel code as live polling. Nothing on the slide marks it as a replay.
+
+Recording refuses while HackYourMates is in front but sends no `HYM_SCREEN` texts (release build), because live would show no panel there either. Re-record after app UI changes: the recordings contain the app's texts from when they were made.
 
 ## Sound
 
@@ -53,7 +67,8 @@ Sound is on by default for both phones; untick **Play this phone's sound on this
 
 - `server.mjs` serves the deck and talks to `adb`:
   - `/api/h264/:serial` streams `screenrecord --output-format=h264`, which `mirror.js` decodes with WebCodecs. If that fails, it falls back to PNG screenshots.
-  - `/api/screen/:serial` returns the visible texts and the foreground app (`dumpsys activity`). Debug builds of the app write their visible texts to logcat (tag `HYM_SCREEN`, `ScreenTextReporter.kt`) within ~250 ms of a change; the server streams `adb logcat` and uses those. Older builds fall back to `uiautomator dump`.
+  - `/api/screen/:serial` returns the foreground app and whether the screen is on (`dumpsys activity`, `dumpsys power`, polled every 300 ms), plus the app's visible texts. Those texts come only from logcat: debug builds write them under tag `HYM_SCREEN` (`ScreenTextReporter.kt`) within ~250 ms of a change, and the server streams `adb logcat`. There is no `uiautomator` fallback.
+  - `/api/record` saves and drops rehearsal steps (see above).
   - `/api/audio` starts and stops `scrcpy --no-video --no-window` per phone, as the deck asks.
 - `screens.js` maps those texts to a screen (incoming call, "You got phished!", debrief, mail app, …) with a title and bullet points. To add or reword a screen, edit its entry; the first match wins.
 - `deck.js` has the slide content (`SLIDES`). The live demo slide is the one with `demo: true` (`bare: true` hides the footer).
@@ -61,6 +76,5 @@ Sound is on by default for both phones; untick **Play this phone's sound on this
 
 ## Limits
 
-- With a current debug build installed, the bullets follow the app in well under a second. With an older build or a release build, the deck falls back to `uiautomator dump`, which waits until the screen stops animating (up to ~10 s on the sea or a ringing call). The foreground app (for example switching to Gmail) updates within about half a second either way.
-- Only one `uiautomator` can run per device. Don't run other UI-automation tools (Appium, Maestro, `uiautomator dump`) on the same phone while the deck is open.
+- The panels need a debug build: release builds don't write `HYM_SCREEN` texts, so inside the app the panel stays on "Waiting". Screens outside the app (Gmail, launcher) are recognised by package name on any build, within about half a second.
 - The deck reads the screens and plays their sound; it never sends input to the phones.

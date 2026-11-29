@@ -1,0 +1,27 @@
+{
+  "package": "com.hackyourmates.app",
+  "awake": true,
+  "texts": [
+    "Go back",
+    "HackYourMates",
+    "Go to home",
+    "Setup step 1 of 3",
+    "STEP 1 / 3",
+    "Join",
+    "UNICREW",
+    "from Jonas · 6 members",
+    "Join Uni crew",
+    "Name",
+    "Thomas",
+    "Email",
+    "Thomas.rec@uni.example",
+    "Phone (optional)",
+    "+491701234567",
+    "Let my mates test me",
+    "Get practice phishing from Uni crew.",
+    "Join Uni crew"
+  ],
+  "device": "emulator-5554",
+  "width": 1080,
+  "height": 2400
+}

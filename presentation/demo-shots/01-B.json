@@ -1,0 +1,8 @@
+{
+  "package": "com.google.android.apps.nexuslauncher",
+  "awake": true,
+  "texts": [],
+  "device": "emulator-5556",
+  "width": 1080,
+  "height": 2400
+}

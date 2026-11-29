@@ -1,0 +1,33 @@
+{
+  "package": "com.hackyourmates.app",
+  "awake": true,
+  "texts": [
+    "Go back",
+    "HackYourMates",
+    "Jonas",
+    "Go to home",
+    "STEP 1 / 3",
+    "Tap what gives it away",
+    "2 / 3",
+    "Urgency stops you from checking.",
+    "SENDER ADDRESS",
+    "RED FLAG",
+    "TUM Account Services <it-support@fish.unexcellent.com>",
+    "SUBJECT",
+    "Action required: TUM campus account re-verification within 24 hours",
+    "GREETING",
+    "Hello,",
+    "MESSAGE BODY",
+    "Our records show your campus account is due for routine re-verification as part of the current security review cycle. Completing this step keeps your library, course and mail access active.",
+    "DEADLINE WARNING",
+    "RED FLAG",
+    "Please complete the verification within 24 hours to avoid a temporary hold on your account.",
+    "Log in to re-verify",
+    "FOOTER",
+    "TUM Account Services · Reference code: HYM-DLAM2D",
+    "Next"
+  ],
+  "device": "emulator-5556",
+  "width": 1080,
+  "height": 2400
+}

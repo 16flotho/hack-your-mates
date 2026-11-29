@@ -12,7 +12,6 @@
       <!-- slides are rendered by deck.js -->
       <div id="footer">
         <div class="brand" id="footer-brand"></div>
-        <div id="counter">01 / 01</div>
       </div>
       <div id="progress" aria-hidden="true">
         <svg viewBox="0 0 1920 14" preserveAspectRatio="none">
@@ -27,15 +26,16 @@
     <h5>Phones on stage</h5>
     <div id="drawer-rows"></div>
     <p class="hint">
-      Phones are mirrored live over <code>adb</code> (emulators or USB phones). The panel next to each phone reads the
-      visible screen every ~2 s and explains it. Unplugged phones show a placeholder.<br><br>
-      <kbd>→</kbd>/<kbd>Space</kbd> next · <kbd>←</kbd> back · <kbd>,</kbd>/<kbd>.</kbd> demo shots · <kbd>F</kbd> fullscreen · <kbd>N</kbd> speaker notes · <kbd>M</kbd> mute all phones · <kbd>D</kbd> this panel
+      Phones are mirrored live over <code>adb</code> (emulators or USB phones). The panel next to each phone follows the
+      texts the app reports via logcat. Unplugged phones show a placeholder.<br><br>
+      <kbd>→</kbd>/<kbd>Space</kbd> next · <kbd>←</kbd> back · <kbd>,</kbd>/<kbd>.</kbd> replay recorded steps · <kbd>S</kbd> record step · <kbd>X</kbd> drop last step · <kbd>F</kbd> fullscreen · <kbd>N</kbd> speaker notes · <kbd>M</kbd> mute all phones · <kbd>D</kbd> this panel
     </p>
   </aside>
 
   <div id="notes"></div>
+  <div id="toast" role="status"></div>
   <div id="help">
-    <kbd>→</kbd> <kbd>Space</kbd> next &nbsp; <kbd>←</kbd> back &nbsp; <kbd>,</kbd> <kbd>.</kbd> demo shots &nbsp; <kbd>F</kbd> fullscreen<br>
+    <kbd>→</kbd> <kbd>Space</kbd> next &nbsp; <kbd>←</kbd> back &nbsp; <kbd>,</kbd> <kbd>.</kbd> replay steps &nbsp; <kbd>S</kbd> record step &nbsp; <kbd>X</kbd> drop last &nbsp; <kbd>F</kbd> fullscreen<br>
     <kbd>D</kbd> phones &nbsp; <kbd>M</kbd> mute &nbsp; <kbd>N</kbd> notes &nbsp; <kbd>?</kbd> help
   </div>
 

@@ -1,0 +1,15 @@
+{
+  "package": "com.hackyourmates.app",
+  "awake": true,
+  "texts": [
+    "Casting your bait...",
+    "Continue",
+    "Go back",
+    "HackYourMates",
+    "Thomas",
+    "Go to home"
+  ],
+  "device": "emulator-5554",
+  "width": 1080,
+  "height": 2400
+}

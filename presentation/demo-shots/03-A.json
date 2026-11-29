@@ -1,0 +1,25 @@
+{
+  "package": "com.hackyourmates.app",
+  "awake": true,
+  "texts": [
+    "Go back",
+    "HackYourMates",
+    "Thomas",
+    "Go to home",
+    "Setup step 2 of 3",
+    "STEP 2 / 3",
+    "Voice",
+    "Tell us about you",
+    "2 quick questions. Your answers decide which scams you train against.",
+    "Q1 / 2",
+    "Listen",
+    "Hey! Why do you want to join Jonas's group?",
+    "Your answer",
+    "Our uni had a data leak and I want my friends prepared",
+    "Submit answer",
+    "Use microphone instead"
+  ],
+  "device": "emulator-5554",
+  "width": 1080,
+  "height": 2400
+}

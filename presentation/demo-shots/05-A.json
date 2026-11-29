@@ -1,0 +1,22 @@
+{
+  "package": "com.hackyourmates.app",
+  "awake": true,
+  "texts": [
+    "Go back",
+    "HackYourMates",
+    "Thomas",
+    "Go to home",
+    "Setup step 3 of 3",
+    "STEP 3 / 3",
+    "Photo",
+    "YOUR AVATAR",
+    "Add a face photo",
+    "We turn one clear, front-facing photo into an avatar of you. Together with your voice sample, your mates can then train against a fake video call that looks like you.",
+    "I agree that my face photo and avatar may be used in practice attacks in this group",
+    "Optional and off by default. Only simulated exercises inside this group can use your avatar, e.g. a fake video call from you. You can turn this off or delete the photo anytime in Profile.",
+    "Skip for now"
+  ],
+  "device": "emulator-5554",
+  "width": 1080,
+  "height": 2400
+}

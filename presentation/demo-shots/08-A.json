@@ -1,0 +1,21 @@
+{
+  "package": "com.hackyourmates.app",
+  "awake": true,
+  "texts": [
+    "Go back",
+    "HackYourMates",
+    "Thomas",
+    "Go to home",
+    "QUESTION 1 / 2",
+    "Your account will be suspended in 24 hours, says this email. What do you do?",
+    "IT Support <it-support@account-verify-portal.com>",
+    "Your account will be suspended within 24 hours. Tap Log in to re-verify.",
+    "Tap Log in right away.",
+    "Open the official website myself and check there.",
+    "Reply with my password.",
+    "Check"
+  ],
+  "device": "emulator-5554",
+  "width": 1080,
+  "height": 2400
+}

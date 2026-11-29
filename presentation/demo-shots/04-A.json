@@ -1,0 +1,21 @@
+{
+  "package": "com.hackyourmates.app",
+  "awake": true,
+  "texts": [
+    "Go back",
+    "HackYourMates",
+    "Thomas",
+    "Go to home",
+    "Setup step 2 of 3",
+    "STEP 2 / 3",
+    "Voice",
+    "Use your voice?",
+    "Thanks! One last choice before your plan is ready.",
+    "Clone my voice for group calls",
+    "Lets your mates send practice calls in your voice, only inside this group. Delete it anytime.",
+    "Continue"
+  ],
+  "device": "emulator-5554",
+  "width": 1080,
+  "height": 2400
+}

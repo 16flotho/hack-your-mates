@@ -1,0 +1,30 @@
+{
+  "package": "com.hackyourmates.app",
+  "awake": true,
+  "texts": [
+    "Go back",
+    "HackYourMates",
+    "Tom",
+    "Go to home",
+    "STEP 1 / 3",
+    "Tap what gives it away",
+    "0 / 3",
+    "SENDER ADDRESS",
+    "TUM IT-Servicezentrum <it-support@fish.unexcellent.com>",
+    "SUBJECT",
+    "Kontorevalidierung: TUM-Kennung läuft in Kürze ab",
+    "GREETING",
+    "Hello,",
+    "MESSAGE BODY",
+    "Bei der turnusmäßigen Prüfung unserer Verzeichnisdaten ist aufgefallen, dass die Revalidierung deiner TUM-Kennung noch aussteht.",
+    "DEADLINE WARNING",
+    "Bitte schließe die Revalidierung innerhalb von 24 Stunden ab, damit dein Zugang zu Kursen und Bibliothek erhalten bleibt.",
+    "Log in to re-verify",
+    "FOOTER",
+    "TUM IT-Servicezentrum · Reference code: HYM-9E6QUE",
+    "Find 2 red flags (0/2)"
+  ],
+  "device": "emulator-5554",
+  "width": 1080,
+  "height": 2400
+}

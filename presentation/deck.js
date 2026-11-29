@@ -1,26 +1,63 @@
 import { PhoneMirror } from "./mirror.js";
-import { SCREENS, detectScreen } from "./screens.js";
+import { detectScreen } from "./screens.js";
 
-// ---- Rehearsal screenshots for the live demo slide (activated via `,` / `.`) ---
-// Default state is `demoStep === -1` (live adb phones or offline placeholders).
-// Pressing `.` on the demo slide enters step 0; `,` steps back and exits at -1.
-const SCREEN_BY_ID = new Map(SCREENS.map((s) => [s.id, s]));
-const DEMO_STEPS = [
-  { A: { shot: "join.png", screen: "join", detail: "Join Uni crew" }, B: { shot: "home.png", screen: "home" } },
-  { A: { shot: "interview.png", screen: "interview", detail: "Question 1 of 2" }, B: { shot: "home.png", screen: "home" } },
-  { A: { shot: "learn.png", screen: "learn" }, B: { shot: "home.png", screen: "home" } },
-  { A: { shot: "lesson.png", screen: "lesson", detail: "MOD 01" }, B: { shot: "home.png", screen: "home" } },
-  { A: { shot: "attack.png", screen: "attack" }, B: { shot: "home.png", screen: "home" } },
-  { A: { shot: "bites.png", screen: "bites" }, B: { shot: "call-ringing.png", screen: "call-ringing", detail: "Caller: Sam" } },
-  { A: { shot: "bites.png", screen: "bites" }, B: { shot: "call-live.png", screen: "call-live" } },
-  { A: { shot: "bites.png", screen: "bites" }, B: { shot: "mail.png", screen: "mail" } },
-  { A: { shot: "bites.png", screen: "bites" }, B: { shot: "phished.png", screen: "phished", detail: "Thomas got you, with an email and a call" } },
-  { A: { shot: "bites.png", screen: "bites" }, B: { shot: "debrief-flags.png", screen: "debrief-flags", detail: "3 of 3 red flags found" } },
-  { A: { shot: "bites.png", screen: "bites" }, B: { shot: "debrief-tricks.png", screen: "debrief-tricks", detail: "TRICK 1 / 3" } },
-  { A: { shot: "practice.png", screen: "practice" }, B: { shot: "debrief-next.png", screen: "debrief-next" } },
-];
+// ---- Rehearsal: replay recorded phone states on the live demo slide -----------
+// `S` (on the demo slide) records both phones' screenshot + exact /api/screen state
+// as the next step, `X` drops the last one. `.` / `,` step through the recordings;
+// `demoStep === -1` is the live view. Recorded states go through the same
+// `observe` → `renderPanel` path as live polling, so the panels read identically.
+let demoSteps = []; // [{ A: rec | null, B: rec | null }], rec = { id, package, awake, texts, device, width, height }
 let demoStep = -1;
-const demoSlotFor = (role) => (demoStep >= 0 && SLIDES[current]?.demo ? DEMO_STEPS[demoStep]?.[role] || null : null);
+const demoActive = () => demoStep >= 0 && !!SLIDES[current]?.demo && !!demoSteps[demoStep];
+
+async function loadDemoSteps() {
+  try {
+    const res = await fetch("demo-shots/steps.json", { cache: "no-store" });
+    const ids = res.ok ? await res.json() : [];
+    const recs = new Map();
+    const unique = [...new Set(ids.flatMap((s) => [s.A, s.B]).filter(Boolean))];
+    await Promise.all(unique.map(async (id) => {
+      const r = await fetch(`demo-shots/${id}.json`, { cache: "no-store" });
+      if (r.ok) recs.set(id, { id, ...(await r.json()) });
+    }));
+    demoSteps = ids.map((s) => ({ A: recs.get(s.A) || null, B: recs.get(s.B) || null }));
+  } catch (e) {
+    console.warn("Could not load demo-shots/steps.json", e);
+    demoSteps = [];
+  }
+  demoStep = Math.min(demoStep, demoSteps.length - 1);
+}
+
+// One reducer for live polling and rehearsal replay: a screen nothing matches
+// keeps the previous explanation, exactly like the live poll does.
+function observe(prev, data) {
+  const next = { ...prev };
+  if (typeof data.awake === "boolean") next.awake = data.awake;
+  const detected = detectScreen(data);
+  if (detected) next.screen = detected;
+  return next;
+}
+
+// Replays steps 0..demoStep for one role; a phone missing from a step resets it.
+function replayState(role) {
+  let state = {};
+  for (let i = 0; i <= demoStep; i++) {
+    const rec = demoSteps[i][role];
+    state = rec ? observe(state, rec) : {};
+  }
+  return state;
+}
+
+// What a phone unit shows right now: a recording in rehearsal, else the live device.
+// null = offline (no device assigned, or none was recorded for this step).
+function phoneSource(role) {
+  if (demoActive()) {
+    const rec = demoSteps[demoStep][role];
+    return rec ? { rec, ar: rec.width / rec.height, state: replayState(role) } : null;
+  }
+  const dev = deviceFor(role);
+  return dev ? { dev, ar: dev.width / dev.height, state: phoneState.get(dev.serial) || {} } : null;
+}
 
 // ---- Icons (inline SVG, stroke = currentColor) --------------------------------
 const I = {
@@ -185,27 +222,33 @@ const SLIDES = [
       <div class="orbit-stage pal-paper">
         <svg class="orbit-svg" viewBox="0 0 1920 1080" fill="none" aria-hidden="true">
           <circle cx="260" cy="780" r="430" stroke="#23806F" stroke-opacity="0.42" stroke-width="2"/>
-          <circle cx="260" cy="780" r="630" stroke="#23806F" stroke-opacity="0.30" stroke-width="1.75" stroke-dasharray="14 10"/>
-          <circle cx="260" cy="780" r="850" stroke="#23806F" stroke-opacity="0.32" stroke-width="2.5" stroke-dasharray="1 13" stroke-linecap="round"/>
+          <circle cx="260" cy="780" r="610" stroke="#23806F" stroke-opacity="0.30" stroke-width="1.75" stroke-dasharray="14 10"/>
+          <circle cx="260" cy="780" r="790" stroke="#23806F" stroke-opacity="0.32" stroke-width="2.5" stroke-dasharray="1 13" stroke-linecap="round"/>
+          <circle cx="260" cy="780" r="970" stroke="#23806F" stroke-opacity="0.24" stroke-width="1.75"/>
         </svg>
         <div class="c1-head">
           <h2>Use the scammers' exact playbook.</h2>
           <p class="orbit-sub">Inside your own circle.</p>
         </div>
-        <div class="ring-item" style="left:568px;top:480px">
+        <!-- Dots sit on the rings: (left, top) = centre + r·(cos, sin), rows 160px apart. -->
+        <div class="ring-item" style="left:523px;top:440px">
           <span class="node-dot">1</span>
           <span class="ring-label">Private groups with custom context</span>
         </div>
-        <div class="ring-item" style="left:880px;top:670px">
+        <div class="ring-item" style="left:843px;top:600px">
           <span class="node-dot">2</span>
-          <span class="ring-label">Everybody consents on sign-up</span>
+          <span class="ring-label">Consent on sign-up</span>
         </div>
-        <div class="ring-item" style="left:1106px;top:860px">
+        <div class="ring-item" style="left:1050px;top:760px">
           <span class="node-dot">3</span>
+          <span class="ring-label">Practice attacks from your mates</span>
+        </div>
+        <div class="ring-item" style="left:1220px;top:920px">
+          <span class="node-dot">4</span>
           <span class="ring-label">Interactive debriefs when you bite</span>
         </div>
       </div>`,
-    notes: "Our solution: use the scammers' exact playbook inside your own circle. 1: Create private groups with custom context for your uni crew or family. 2: Everybody installs the app and consents on sign-up. 3: When someone bites, they get an interactive debrief on the exact red flags.",
+    notes: "Our solution: use the scammers' exact playbook inside your own circle. 1: Create private groups with custom context for your uni crew or family. 2: Everybody consents on sign-up. 3: Your mates send you realistic practice attacks: email, cloned-voice call, video. 4: When someone bites, they get an interactive debrief on the exact red flags.",
   },
   {
     // Live demo: both phones as big as possible, nothing else on the slide.
@@ -315,8 +358,7 @@ const defaultRoles = { A: { label: "Sam", serial: "", audio: true }, B: { label:
 let roles = loadRoles();
 let devices = [];
 const mirrors = new Map(); // serial -> PhoneMirror
-const lastScreen = new Map(); // serial -> detected screen
-const lastAwake = new Map(); // serial -> screen on?
+const phoneState = new Map(); // serial -> { screen, awake }, see observe()
 let audioState = { available: false, devices: {} }; // from /api/audio
 let muted = false; // M key: silence all phones without touching the per-phone switches
 
@@ -374,7 +416,6 @@ function demoHtml(s) {
           <span class="lp-label"><span class="live-dot"></span><span class="lp-who"></span></span>
           <span class="audio-ind" hidden></span>
         </div>
-        <div class="lp-device"></div>
         <div class="lp-body"></div>
       </div>
       <div class="phone"><div class="camera"></div><div class="screen"></div></div>
@@ -406,26 +447,17 @@ function mountPhones() {
   if (!slide) return;
   slide.querySelectorAll(".phone-unit").forEach((unit) => {
     const role = unit.dataset.role;
-    const slot = demoSlotFor(role);
-    const dev = slot ? null : deviceFor(role);
+    const src = phoneSource(role);
     unit.querySelector(".lp-who").textContent = `${roles[role].label}'s phone`;
-    const tag = unit.querySelector(".lp-device");
-    if (slot) {
-      tag.textContent = `rehearsal · ${String(demoStep + 1).padStart(2, "0")} / ${String(DEMO_STEPS.length).padStart(2, "0")}`;
-      tag.title = "Press , / . to step through demo screenshots";
-    } else {
-      tag.textContent = dev ? prettyName(dev) : "offline";
-      tag.title = dev ? dev.serial : "";
-    }
     // Size the phone from the device's aspect ratio, at (almost) full slide height.
     const phone = unit.querySelector(".phone");
     const H = 1016;
     const bezel = 18;
-    const ar = dev ? dev.width / dev.height : 1080 / 2400;
+    const ar = src?.ar || 1080 / 2400;
     phone.style.height = `${H}px`;
     phone.style.width = `${Math.round((H - bezel) * ar + bezel)}px`;
     const screen = unit.querySelector(".screen");
-    if (slot) {
+    if (src?.rec) {
       let img = screen.querySelector("img.demo-shot");
       if (!img) {
         screen.innerHTML = "";
@@ -434,10 +466,10 @@ function mountPhones() {
         img.alt = "";
         screen.appendChild(img);
       }
-      const nextSrc = `demo-shots/${slot.shot}`;
+      const nextSrc = `demo-shots/${src.rec.id}.png`;
       if (img.getAttribute("src") !== nextSrc) img.setAttribute("src", nextSrc);
     } else {
-      const mirror = dev && mirrors.get(dev.serial);
+      const mirror = src && mirrors.get(src.dev.serial);
       if (mirror) {
         if (mirror.canvas.parentElement !== screen) { screen.innerHTML = ""; screen.appendChild(mirror.canvas); }
       } else if (!screen.querySelector(".placeholder")) {
@@ -458,13 +490,12 @@ function updatePhoneStates() {
   const slide = slideEls[current];
   if (!slide) return;
   slide.querySelectorAll(".phone-unit").forEach((unit) => {
-    const slot = demoSlotFor(unit.dataset.role);
-    const dev = slot ? null : deviceFor(unit.dataset.role);
-    const scr = slot ? SCREEN_BY_ID.get(slot.screen) : null;
-    const state = slot ? (scr?.idle ? "offline" : "live") : dev ? mirrors.get(dev.serial)?.state || "connecting" : "offline";
+    const src = phoneSource(unit.dataset.role);
+    const dev = src?.dev;
+    const state = src?.rec ? "live" : dev ? mirrors.get(dev.serial)?.state || "connecting" : "offline";
     unit.querySelectorAll(".live-dot").forEach((d) => { d.className = `live-dot ${state}`; });
     const ind = unit.querySelector(".audio-ind");
-    const wantsSound = !slot && roles[unit.dataset.role].audio && dev;
+    const wantsSound = roles[unit.dataset.role].audio && dev;
     ind.hidden = !wantsSound;
     if (wantsSound) {
       const st = muted ? "muted" : audioState.devices[dev.serial]?.state || (audioState.available ? "starting" : "unavailable");
@@ -487,34 +518,28 @@ async function syncAudio() {
 
 function renderPanel(unit) {
   const role = unit.dataset.role;
-  const slot = demoSlotFor(role);
-  const dev = slot ? null : deviceFor(role);
+  const src = phoneSource(role);
   const panel = unit.querySelector(".live-panel");
   const body = panel.querySelector(".lp-body");
-  const baseScr = slot ? SCREEN_BY_ID.get(slot.screen) : null;
-  const scr = slot ? (baseScr ? { ...baseScr, detail: slot.detail || null } : null) : dev ? lastScreen.get(dev.serial) : null;
-  const asleep = !slot && dev && lastAwake.get(dev.serial) === false;
+  const scr = src?.state.screen || null;
+  const asleep = src?.state.awake === false;
   // Grey the phone out while nothing happens on it: offline, screen off, home
   // screen, another app, or waiting for the bait to land.
-  const idle = (!slot && !dev) || asleep || !!scr?.idle;
+  const idle = !src || asleep || !!scr?.idle;
   unit.classList.toggle("idle", idle);
-  const key = slot
-    ? `demo|${scr ? `${scr.id}|${scr.detail || ""}` : "none"}`
-    : dev ? (asleep ? "asleep" : scr ? `${scr.id}|${scr.detail || ""}` : "watching") : "offline";
+  const key = src ? (asleep ? "asleep" : scr ? scr.id : "watching") : "offline";
   if (body.dataset.key === key) return;
 
   let html;
   if (asleep) {
-    html = `<div class="lp-kicker">STANDBY</div><h4>Screen is off</h4><p class="lp-idle">Waiting for ${roles[role].label}'s next move.</p>`;
-  } else if (!slot && !dev) {
-    html = `<div class="lp-kicker">NO SIGNAL</div><h4>Phone ${role} is offline</h4><p class="lp-idle">The slide still works — connect a device any time and it appears here live.</p>`;
+    html = `<h4>Screen is off</h4><p class="lp-idle">Waiting for ${roles[role].label}'s next move.</p>`;
+  } else if (!src) {
+    html = `<h4>Phone ${role} is offline</h4><p class="lp-idle">The slide still works — connect a device any time and it appears here live.</p>`;
   } else if (!scr) {
-    html = `<div class="lp-kicker">WATCHING</div><h4>Waiting for ${roles[role].label}</h4><p class="lp-idle">Bullet points follow the screen as the demo moves on.</p>`;
+    html = `<h4>Waiting for ${roles[role].label}</h4><p class="lp-idle">Bullet points follow the screen as the demo moves on.</p>`;
   } else {
     html = `
-      <div class="lp-kicker">${scr.kicker}</div>
       <h4>${scr.title}</h4>
-      ${scr.detail ? `<div class="lp-detail"><span class="pill ${scr.tone}" style="font-size:15px">${escapeHtml(scr.detail)}</span></div>` : ""}
       <ul>${scr.bullets.map((b) => `<li>${I.check}<span>${b}</span></li>`).join("")}</ul>`;
   }
   const first = !body.dataset.key;
@@ -542,9 +567,7 @@ async function pollScreens() {
       if (!res.ok) return;
       const data = await res.json();
       if (data.error) return;
-      if (typeof data.awake === "boolean") lastAwake.set(serial, data.awake);
-      const detected = detectScreen(data);
-      if (detected) lastScreen.set(serial, detected);
+      phoneState.set(serial, observe(phoneState.get(serial) || {}, data));
     } catch {}
   }));
   slideEls[current]?.querySelectorAll(".phone-unit").forEach(renderPanel);
@@ -602,13 +625,48 @@ function go(n, { animate = false } = {}) {
   stage.classList.toggle("on-dark", !!SLIDES[current].dark);
   stage.classList.toggle("bare", !!SLIDES[current].bare);
   const mainCount = SLIDES.filter((s) => !s.backup).length;
-  const isBackup = !!SLIDES[current].backup;
-  document.getElementById("counter").textContent = isBackup
-    ? "BACKUP"
-    : `${String(current + 1).padStart(2, "0")} / ${String(mainCount).padStart(2, "0")}`;
   document.getElementById("progress").style.width = `${(Math.min(current + 1, mainCount) / mainCount) * 100}%`;
-  document.getElementById("notes").innerHTML = `<b>SPEAKER NOTES · ${current + 1}</b>${SLIDES[current].notes || ""}`;
+  document.getElementById("notes").innerHTML = `<b>SPEAKER NOTES</b>${SLIDES[current].notes || ""}`;
   history.replaceState(null, "", `#${current + 1}`);
+  mountPhones();
+}
+
+// ---- Rehearsal recording (S / X on the demo slide) -----------------------------
+let toastTimer = null;
+function toast(text, error = false) {
+  const el = document.getElementById("toast");
+  el.textContent = text;
+  el.classList.toggle("error", error);
+  el.classList.add("open");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("open"), error ? 6000 : 3500);
+}
+
+async function recordDemoStep(method) {
+  const phones = Object.fromEntries(["A", "B"].map((r) => {
+    const dev = deviceFor(r);
+    return [r, dev ? { serial: dev.serial, device: prettyName(dev) } : null];
+  }));
+  try {
+    const res = await fetch("/api/record", {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: method === "POST" ? JSON.stringify({ phones }) : undefined,
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    await loadDemoSteps();
+    if (method === "POST") {
+      const last = demoSteps.at(-1) || {};
+      // Unmatched screens keep the previous panel on replay, so flag them here.
+      const what = (r) => (last[r] ? detectScreen(last[r])?.title || "no panel match" : "offline");
+      toast(`Recorded step ${data.step}: ${roles.A.label} · ${what("A")}  |  ${roles.B.label} · ${what("B")}`);
+    } else {
+      toast(`Dropped the last step, ${data.step} left`);
+    }
+  } catch (e) {
+    toast(`Recording failed: ${e.message}`, true);
+  }
   mountPhones();
 }
 
@@ -619,12 +677,14 @@ document.addEventListener("keydown", (e) => {
   else if (["ArrowLeft", "ArrowUp", "PageUp", "Backspace"].includes(k)) { e.preventDefault(); go(current - 1); }
   else if (k === "." && SLIDES[current]?.demo) {
     e.preventDefault();
-    if (demoStep < DEMO_STEPS.length - 1) { demoStep += 1; mountPhones(); }
+    if (demoStep < demoSteps.length - 1) { demoStep += 1; mountPhones(); }
   }
   else if (k === "," && SLIDES[current]?.demo) {
     e.preventDefault();
     if (demoStep >= 0) { demoStep -= 1; mountPhones(); }
   }
+  else if ((k === "s" || k === "S") && SLIDES[current]?.demo) recordDemoStep("POST");
+  else if ((k === "x" || k === "X") && SLIDES[current]?.demo) recordDemoStep("DELETE");
   else if (k === "Home") go(0);
   else if (k === "End") go(SLIDES.length - 1);
   else if (k === "f" || k === "F") document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
@@ -689,3 +749,4 @@ go(Math.max(0, (parseInt(location.hash.slice(1), 10) || 1) - 1));
 refreshDevices();
 setInterval(refreshDevices, 4000);
 pollScreens();
+loadDemoSteps();

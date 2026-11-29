@@ -1,0 +1,21 @@
+{
+  "package": "com.hackyourmates.app",
+  "awake": true,
+  "texts": [
+    "Go back",
+    "HackYourMates",
+    "Jonas",
+    "Go to home",
+    "LIVE BITES",
+    "0 of 1 friend fell for it",
+    "TARGETS",
+    "T",
+    "Tom",
+    "Call pending",
+    "WAITING",
+    "Back"
+  ],
+  "device": "emulator-5556",
+  "width": 1080,
+  "height": 2400
+}

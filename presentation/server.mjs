@@ -9,14 +9,16 @@
 //   GET /api/devices          connected devices with name + screen size
 //   GET /api/h264/:serial     raw H.264 (Annex B) stream from `screenrecord`
 //   GET /api/frame/:serial    single PNG screenshot (fallback mirror mode)
-//   GET /api/screen/:serial   visible texts + foreground package (uiautomator)
+//   GET /api/screen/:serial   visible app texts (logcat HYM_SCREEN) + foreground package
 //   GET /api/audio            sound status per device (scrcpy, audio only)
 //   POST /api/audio           {"serials": [...]} which devices play sound on this computer
+//   POST /api/record          {"phones": {"A": {"serial", "device"}, "B": …}} append a rehearsal step
+//   DELETE /api/record        drop the last rehearsal step
 
 import { spawn, execFile } from "node:child_process";
 import { watch as fsWatch } from "node:fs";
 import { createServer } from "node:http";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -146,40 +148,9 @@ async function frame(serial, res) {
 }
 
 // ---- What is on screen? ------------------------------------------------------
-// `uiautomator dump` waits for the UI to go idle, which can take up to ~10 s while
-// something animates (blinking cursor, waves). So dumps run in a background loop
-// per device and requests get the latest result instantly. A fast second loop
-// reads the foreground app, so switching to e.g. the mail app shows up at once.
+// A fast loop reads the foreground app, so switching to e.g. the mail app shows up
+// at once. Screens outside our app (Gmail, launcher) are detected by package alone.
 const watchers = new Map(); // serial -> watcher state
-
-function decodeXml(s) {
-  return s
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
-    .replace(/&amp;/g, "&");
-}
-
-async function dumpScreen(serial) {
-  const xml = await adb(["-s", serial, "exec-out", "uiautomator", "dump", "/dev/tty"], { timeout: 180000 });
-  const texts = [];
-  const packages = new Map();
-  for (const node of xml.matchAll(/<node\b([^>]*)>/g)) {
-    const attrs = node[1];
-    const pkg = attrs.match(/\bpackage="([^"]*)"/)?.[1];
-    if (pkg) packages.set(pkg, (packages.get(pkg) || 0) + 1);
-    for (const key of ["text", "content-desc"]) {
-      const v = attrs.match(new RegExp(`\\b${key}="([^"]*)"`))?.[1];
-      if (v && v.trim()) texts.push(decodeXml(v.trim()));
-    }
-  }
-  const pkg = [...packages.entries()]
-    .filter(([p]) => p !== "com.android.systemui" && !/inputmethod/.test(p))
-    .sort((a, b) => b[1] - a[1])[0]?.[0] || "";
-  return { package: pkg, texts, at: Date.now() };
-}
 
 // Foreground app + whether the screen is on, in one adb round trip.
 async function topState(serial) {
@@ -191,9 +162,11 @@ async function topState(serial) {
   return { top: out.match(/ u\d+ ([\w.]+)\//)?.[1] || "", awake: wake ? wake === "Awake" : null };
 }
 
-// Debug builds of the app write their visible texts to logcat (tag HYM_SCREEN, see
-// ScreenTextReporter.kt) within ~250 ms of a change, plus a heartbeat every 2 s.
-// While those arrive, uiautomator is skipped entirely. Older builds fall back to it.
+// Texts inside the app come only from logcat: debug builds write their visible
+// texts there (tag HYM_SCREEN, see ScreenTextReporter.kt) within ~250 ms of a
+// change, plus a heartbeat every 2 s. There is deliberately no uiautomator
+// fallback: it lags up to ~10 s while the UI animates. No fresh logcat texts
+// (release build, app stalled) means no texts, and the panel waits.
 const APP_PACKAGE = "com.hackyourmates.app";
 const APP_TEXTS_FRESH_MS = 5000;
 const appTextsFresh = (w) => w.appTexts && Date.now() - w.appTexts.at < APP_TEXTS_FRESH_MS;
@@ -225,42 +198,110 @@ async function logcatLoop(serial, w) {
 function watch(serial) {
   let w = watchers.get(serial);
   if (!w) {
-    w = { wantedUntil: 0, dump: null, appTexts: null, top: "", awake: null, running: false };
+    w = { wantedUntil: 0, appTexts: null, top: "", awake: null, running: false };
     watchers.set(serial, w);
   }
   w.wantedUntil = Date.now() + 15000;
   if (!w.running) {
     w.running = true;
-    const dumpLoop = async () => {
-      while (Date.now() < w.wantedUntil) {
-        // Not needed while the app reports its own texts, or while another app is
-        // in front (those screens are detected by package name alone).
-        if (appTextsFresh(w) || (w.top && w.top !== APP_PACKAGE)) { await sleep(300); continue; }
-        try { w.dump = await dumpScreen(serial); } catch { await sleep(1000); }
-        await sleep(300);
-      }
-    };
     const topLoop = async () => {
       while (Date.now() < w.wantedUntil) {
         try { Object.assign(w, await topState(serial)); } catch {}
         await sleep(300);
       }
     };
-    Promise.all([dumpLoop(), topLoop(), logcatLoop(serial, w)]).finally(() => { w.running = false; });
+    Promise.all([topLoop(), logcatLoop(serial, w)]).finally(() => { w.running = false; });
   }
   return w;
 }
 
 function screen(serial) {
   const w = watch(serial);
-  const dump = w.dump;
-  const pkg = w.top || dump?.package || "";
-  if (appTextsFresh(w) && (!w.top || w.top === APP_PACKAGE)) {
-    return { serial, package: APP_PACKAGE, awake: w.awake, texts: w.appTexts.texts, age: Date.now() - w.appTexts.at, source: "app" };
+  const inApp = !w.top || w.top === APP_PACKAGE;
+  if (inApp && appTextsFresh(w)) {
+    return { serial, package: APP_PACKAGE, awake: w.awake, texts: w.appTexts.texts, age: Date.now() - w.appTexts.at, source: "logcat" };
   }
-  // If the foreground app changed since the last dump, its texts are stale.
-  const fresh = dump && (!w.top || !dump.package || dump.package === w.top);
-  return { serial, package: pkg, awake: w.awake, texts: fresh ? dump.texts : [], age: dump ? Date.now() - dump.at : null, source: "uiautomator" };
+  return { serial, package: w.top, awake: w.awake, texts: [], age: null, source: inApp ? "none" : "package" };
+}
+
+// ---- Rehearsal recordings ----------------------------------------------------
+// A rehearsal step stores, per phone, a screenshot plus the exact screen state the
+// deck would have received from /api/screen at that moment. The deck replays the
+// state through the same detector and panel code as the live demo, so rehearsal
+// and live show identical text. Files: demo-shots/steps.json lists the steps as
+// {"A": id|null, "B": id|null}; each id has <id>.png and <id>.json.
+const SHOTS_DIR = join(ROOT, "demo-shots");
+const STEPS_FILE = join(SHOTS_DIR, "steps.json");
+const ROLES = ["A", "B"];
+let recordLock = Promise.resolve();
+const withRecordLock = (fn) => (recordLock = recordLock.then(fn, fn));
+const httpError = (status, message) => Object.assign(new Error(message), { status });
+
+async function readSteps() {
+  try {
+    return JSON.parse(await readFile(STEPS_FILE, "utf8"));
+  } catch (e) {
+    if (e.code === "ENOENT") return [];
+    throw e;
+  }
+}
+
+async function readRecording(id) {
+  return JSON.parse(await readFile(join(SHOTS_DIR, `${id}.json`), "utf8"));
+}
+
+const sameState = (a, b) =>
+  a.package === b.package && a.awake === b.awake && a.device === b.device && JSON.stringify(a.texts) === JSON.stringify(b.texts);
+
+async function recordStep(phones) {
+  const steps = await readSteps();
+  const n = String(steps.length + 1).padStart(2, "0");
+  // Read every phone first, so a refusal leaves no half-written step behind.
+  const snaps = {};
+  for (const role of ROLES) {
+    const p = phones?.[role];
+    if (!p?.serial) { snaps[role] = null; continue; }
+    if (typeof p.serial !== "string" || !SERIAL_RE.test(p.serial)) throw httpError(400, `bad serial for phone ${role}`);
+    const s = screen(p.serial);
+    if (!s.package) throw httpError(409, `Phone ${role}: foreground app not known yet, try again in a second`);
+    if (s.source === "none") throw httpError(409, `Phone ${role}: HackYourMates is open but sends no HYM_SCREEN texts (debug build installed?)`);
+    const info = await deviceInfo(p.serial);
+    snaps[role] = {
+      state: { package: s.package, awake: s.awake, texts: s.texts, device: String(p.device || info.name), width: info.width, height: info.height },
+      png: await adb(["-s", p.serial, "exec-out", "screencap", "-p"], { encoding: "buffer" }),
+    };
+  }
+  if (!snaps.A && !snaps.B) throw httpError(409, "No phone is assigned, nothing to record");
+  await mkdir(SHOTS_DIR, { recursive: true });
+  const prev = steps.at(-1) || {};
+  const step = {};
+  for (const role of ROLES) {
+    const snap = snaps[role];
+    if (!snap) { step[role] = null; continue; }
+    // An unchanged phone reuses the previous step's files instead of a duplicate PNG.
+    const prevState = prev[role] ? await readRecording(prev[role]).catch(() => null) : null;
+    if (prevState && sameState(prevState, snap.state)) { step[role] = prev[role]; continue; }
+    const id = `${n}-${role}`;
+    await writeFile(join(SHOTS_DIR, `${id}.png`), snap.png);
+    await writeFile(join(SHOTS_DIR, `${id}.json`), `${JSON.stringify(snap.state, null, 2)}\n`);
+    step[role] = id;
+  }
+  steps.push(step);
+  await writeFile(STEPS_FILE, `${JSON.stringify(steps, null, 2)}\n`);
+  return { step: steps.length, steps };
+}
+
+async function dropLastStep() {
+  const steps = await readSteps();
+  const last = steps.pop();
+  if (!last) return { step: 0, steps };
+  const stillUsed = new Set(steps.flatMap((s) => ROLES.map((r) => s[r])));
+  for (const id of ROLES.map((r) => last[r])) {
+    if (!id || stillUsed.has(id)) continue;
+    for (const ext of [".png", ".json"]) await unlink(join(SHOTS_DIR, id + ext)).catch(() => {});
+  }
+  await writeFile(STEPS_FILE, `${JSON.stringify(steps, null, 2)}\n`);
+  return { step: steps.length, steps };
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -403,6 +444,14 @@ const server = createServer(async (req, res) => {
         }
         return json(res, 200, await audioStatus());
       }
+      if (parts[1] === "record") {
+        if (req.method === "POST") {
+          const { phones } = await readJson(req);
+          return json(res, 200, await withRecordLock(() => recordStep(phones)));
+        }
+        if (req.method === "DELETE") return json(res, 200, await withRecordLock(dropLastStep));
+        return json(res, 405, { error: "use POST or DELETE" });
+      }
       const serial = decodeURIComponent(parts[2] || "");
       if (!SERIAL_RE.test(serial)) return json(res, 400, { error: "bad serial" });
       if (parts[1] === "h264") return await streamH264(serial, req, res);
@@ -418,8 +467,8 @@ const server = createServer(async (req, res) => {
     res.end(body);
   } catch (e) {
     if (e.code === "ENOENT") return json(res, 404, { error: "not found" });
-    console.error(e);
-    if (!res.headersSent) json(res, 500, { error: String(e.message || e) });
+    if (!e.status) console.error(e);
+    if (!res.headersSent) json(res, e.status || 500, { error: String(e.message || e) });
     else res.end();
   }
 });

@@ -1,0 +1,23 @@
+{
+  "package": "com.hackyourmates.app",
+  "awake": true,
+  "texts": [
+    "Go back",
+    "HackYourMates",
+    "Thomas",
+    "Go to home",
+    "QUESTION 2 / 2",
+    "Which of these are red flags? Pick all that apply.",
+    "StreamBox Billing <billing@streambox-payments.co>",
+    "Dear customer, Your payment failed. Update your card within 12 hours or your account will be closed. [Update payment]",
+    "Pick all that apply",
+    "The sender domain isn't the company's site",
+    "\"Dear customer\" instead of your name",
+    "A 12-hour deadline with a threat",
+    "The email has a subject line",
+    "Check"
+  ],
+  "device": "emulator-5554",
+  "width": 1080,
+  "height": 2400
+}

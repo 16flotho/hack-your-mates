@@ -1,0 +1,18 @@
+{
+  "package": "com.hackyourmates.app",
+  "awake": true,
+  "texts": [
+    "Go back",
+    "HackYourMates",
+    "Thomas",
+    "Go to home",
+    "MOD 01",
+    "Spot the phishing email",
+    "Phishing emails pretend to come from someone you trust: your bank, your uni, a shop.",
+    "They want you to click fast. The trick is to slow down and check who really sent it.",
+    "Start"
+  ],
+  "device": "emulator-5554",
+  "width": 1080,
+  "height": 2400
+}

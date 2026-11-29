@@ -1,0 +1,22 @@
+{
+  "package": "com.hackyourmates.app",
+  "awake": true,
+  "texts": [
+    "Go back",
+    "HackYourMates",
+    "Tom",
+    "Go to home",
+    "STEP 3 / 3",
+    "What to do next time",
+    "A friend calls about an urgent email you both got. What now?",
+    "Open the link",
+    "Visit the official site yourself and ask your friend on a number you know",
+    "Right. Checking the official site yourself and verifying with your friend on a known number beats both fake domains and cloned voices.",
+    "DEBRIEF COMPLETE",
+    "+1 point for Jonas, because this fake email fooled you. Now you know what to look for.",
+    "Go to my plan"
+  ],
+  "device": "emulator-5554",
+  "width": 1080,
+  "height": 2400
+}

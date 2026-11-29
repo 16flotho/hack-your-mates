@@ -1,0 +1,16 @@
+{
+  "package": "com.hackyourmates.app",
+  "awake": true,
+  "texts": [
+    "Go back",
+    "HackYourMates",
+    "Thomas",
+    "Go to home",
+    "Correct!",
+    "Open the real website yourself. Never log in through an urgent email.",
+    "Next question"
+  ],
+  "device": "emulator-5554",
+  "width": 1080,
+  "height": 2400
+}
