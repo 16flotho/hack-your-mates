@@ -82,7 +82,7 @@ export async function ensureDemoSeeded(db: D1Database): Promise<{
       .bind(
         groupId,
         DEMO_GROUP_NAME,
-        "University friends practicing against leaked-data phishing and cloned calls.",
+        "TUM university friends practicing against leaked-data phishing and cloned calls.",
         DEMO_INVITE_CODE,
         paulId,
         now,

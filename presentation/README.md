@@ -53,7 +53,7 @@ Sound is on by default for both phones; untick **Play this phone's sound on this
 
 - `server.mjs` serves the deck and talks to `adb`:
   - `/api/h264/:serial` streams `screenrecord --output-format=h264`, which `mirror.js` decodes with WebCodecs. If that fails, it falls back to PNG screenshots.
-  - `/api/screen/:serial` returns the visible texts (`uiautomator dump`) and the foreground app (`dumpsys activity`).
+  - `/api/screen/:serial` returns the visible texts and the foreground app (`dumpsys activity`). Debug builds of the app write their visible texts to logcat (tag `HYM_SCREEN`, `ScreenTextReporter.kt`) within ~250 ms of a change; the server streams `adb logcat` and uses those. Older builds fall back to `uiautomator dump`.
   - `/api/audio` starts and stops `scrcpy --no-video --no-window` per phone, as the deck asks.
 - `screens.js` maps those texts to a screen (incoming call, "You got phished!", debrief, mail app, …) with a title and bullet points. To add or reword a screen, edit its entry; the first match wins.
 - `deck.js` has the slide content (`SLIDES`). The live demo slide is the one with `demo: true` (`bare: true` hides the footer).
@@ -61,6 +61,6 @@ Sound is on by default for both phones; untick **Play this phone's sound on this
 
 ## Limits
 
-- `uiautomator dump` waits until the screen stops animating, for up to about 10 seconds. On animated screens (the sea, a ringing call) the bullets can lag by that much. The foreground app (for example switching to Gmail) updates within about a second.
+- With a current debug build installed, the bullets follow the app in well under a second. With an older build or a release build, the deck falls back to `uiautomator dump`, which waits until the screen stops animating (up to ~10 s on the sea or a ringing call). The foreground app (for example switching to Gmail) updates within about half a second either way.
 - Only one `uiautomator` can run per device. Don't run other UI-automation tools (Appium, Maestro, `uiautomator dump`) on the same phone while the deck is open.
 - The deck reads the screens and plays their sound; it never sends input to the phones.

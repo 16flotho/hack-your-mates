@@ -501,7 +501,7 @@ async function pollScreens() {
     } catch {}
   }));
   slideEls[current]?.querySelectorAll(".phone-unit").forEach(renderPanel);
-  setTimeout(pollScreens, serials.length ? 1500 : 1000);
+  setTimeout(pollScreens, serials.length ? 300 : 1000);
 }
 
 // ---- Navigation ----------------------------------------------------------------

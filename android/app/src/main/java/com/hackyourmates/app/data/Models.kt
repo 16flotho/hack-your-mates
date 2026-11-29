@@ -503,6 +503,8 @@ data class PendingCallDto(
     val hasVideo: Boolean = false,
     val videoUrl: String? = null,
     val videoStatus: String = "none",
+    /** The video is a lip-synced render with the caller's speech: play its own audio. */
+    val videoHasVoice: Boolean = false,
     val status: String = "pending",
     val expiresAt: Long = 0,
 )

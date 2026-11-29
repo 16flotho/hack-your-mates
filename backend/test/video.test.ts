@@ -96,12 +96,11 @@ describe("lip-sync provider selection", () => {
       ),
     ).toBe(true);
 
-    // Anam needs a key, avatar id, and voice id
+    // Anam needs only a key: avatars and voices are per user
+    expect(lipSyncProviderConfigured(makeEnv({ LIPSYNC_PROVIDER: "anam" }))).toBe(false);
     expect(
-      lipSyncProviderConfigured(
-        makeEnv({ LIPSYNC_PROVIDER: "anam", ANAM_API_KEY: "a", ANAM_AVATAR_ID: "av" }),
-      ),
-    ).toBe(false);
+      lipSyncProviderConfigured(makeEnv({ LIPSYNC_PROVIDER: "anam", ANAM_API_KEY: "a" })),
+    ).toBe(true);
     expect(
       lipSyncProviderConfigured(
         makeEnv({

@@ -257,6 +257,15 @@ fun AttackScreen(
                             modifier = Modifier.weight(1f),
                         )
                     }
+                    ChoiceTile(
+                        title = "SMS",
+                        subtitle = "Coming soon",
+                        selected = false,
+                        enabled = false,
+                        onClick = {},
+                        icon = { tint -> PhoneIcon(tint = tint, size = 22.dp) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
 
                 // Launch
@@ -363,6 +372,7 @@ private fun ChoiceTile(
     onClick: () -> Unit,
     icon: @Composable (Color) -> Unit,
     modifier: Modifier = Modifier,
+    subtitle: String? = null,
 ) {
     val shape = RoundedCornerShape(10.dp)
     Column(
@@ -390,5 +400,13 @@ private fun ChoiceTile(
             textAlign = TextAlign.Center,
             maxLines = 2,
         )
+        if (subtitle != null) {
+            Text(
+                text = subtitle,
+                color = Muted,
+                fontSize = 13.sp,
+                textAlign = TextAlign.Center,
+            )
+        }
     }
 }

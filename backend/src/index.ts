@@ -33,7 +33,17 @@ import {
   lipSyncAllowedFor,
   lipSyncNeedsPublicMedia,
   lipSyncProviderConfigured,
+  getLipSyncProvider,
 } from "./video";
+import {
+  anamEnabled,
+  deleteAnamAvatarsFor,
+  deleteAnamVoicesFor,
+  ensureAnamAvatar,
+  ensureAnamVoice,
+  tryStartAnamJob,
+  type BackgroundCtx,
+} from "./anam";
 import { sendCallPush } from "./push";
 import type {
   AccountRow,
@@ -65,6 +75,9 @@ const CALL_EXPIRY_MS = 60_000;
 // How long a video call may wait for its Sync.so lip-sync render before it rings
 // with the raw face clip instead. The ring window starts after this, not before.
 const VIDEO_RENDER_TIMEOUT_MS = 90_000;
+// Anam may first have to build the launcher's avatar and import their voice
+// (only once per person), then render; the call waits for all of it.
+const ANAM_RENDER_TIMEOUT_MS = 6 * 60_000;
 const SIMULATED_MAYA_DELAY_MS = 6_000;
 const SIMULATED_LEO_DELAY_MS = 10_000;
 const DEFAULT_VOICE_CONSENT_VERSION = "v1-demo-2026-11";
@@ -220,22 +233,63 @@ async function notifyIncomingCall(env: Env, recipientId: string, callId: string)
 async function resolveRenderingVideoCalls(
   env: Env,
   scope: { recipientId: string } | { exerciseId: string },
+  ctx: BackgroundCtx | null = null,
 ): Promise<void> {
   const [column, value] =
     "recipientId" in scope
       ? ["recipient_id", scope.recipientId]
       : ["exercise_id", scope.exerciseId];
   const generating = await env.DB.prepare(
-    `SELECT id, recipient_id, video_job_id, created_at FROM calls
-     WHERE ${column} = ? AND status = 'pending' AND call_type = 'video'
-       AND video_status = 'generating'
-     ORDER BY created_at DESC
+    `SELECT cl.id, cl.recipient_id, cl.video_job_id, cl.created_at, cl.script,
+            a.id AS launcher_id, a.name AS launcher_name, a.email AS launcher_email
+     FROM calls cl
+     JOIN exercises e ON e.id = cl.exercise_id
+     JOIN accounts a ON a.id = e.launcher_id
+     WHERE cl.${column} = ? AND cl.status = 'pending' AND cl.call_type = 'video'
+       AND cl.video_status = 'generating'
+     ORDER BY cl.created_at DESC
      LIMIT 5`,
   )
     .bind(value)
-    .all<{ id: string; recipient_id: string; video_job_id: string | null; created_at: number }>();
+    .all<{
+      id: string;
+      recipient_id: string;
+      video_job_id: string | null;
+      created_at: number;
+      script: string;
+      launcher_id: string;
+      launcher_name: string;
+      launcher_email: string;
+    }>();
+
+  const isAnam = getLipSyncProvider(env) === "anam";
+  const renderTimeoutMs = isAnam ? ANAM_RENDER_TIMEOUT_MS : VIDEO_RENDER_TIMEOUT_MS;
 
   for (const row of generating.results) {
+    const timedOut = nowMs() - row.created_at > renderTimeoutMs;
+
+    // Anam: the launcher's avatar/voice may still be set up; start the render
+    // as soon as they are ready.
+    if (!row.video_job_id && isAnam && !timedOut) {
+      const attempt = await tryStartAnamJob(
+        env,
+        ctx,
+        { id: row.id, script: row.script },
+        { id: row.launcher_id, name: row.launcher_name, email: row.launcher_email },
+      );
+      if (attempt.state === "waiting") continue;
+      if (attempt.state === "started") {
+        await env.DB.prepare(
+          "UPDATE calls SET video_job_id = ? WHERE id = ? AND video_job_id IS NULL",
+        )
+          .bind(attempt.jobId, row.id)
+          .run();
+        row.video_job_id = attempt.jobId;
+      } else {
+        console.warn(`[lipsync] call ${row.id}: anam unavailable (${attempt.reason}); using raw face clip`);
+      }
+    }
+
     const jobStatus = row.video_job_id
       ? await getLipSyncJobStatus(env, row.video_job_id)
       : ({ ok: false, error: "missing job id" } as const);
@@ -252,7 +306,7 @@ async function resolveRenderingVideoCalls(
     const gaveUp =
       (jobStatus.ok && jobStatus.status === "FAILED") ||
       !row.video_job_id ||
-      nowMs() - row.created_at > VIDEO_RENDER_TIMEOUT_MS;
+      timedOut;
     if (!videoKey && !gaveUp) continue;
 
     // Claim the transition so concurrent pollers push only once. On failure the
@@ -932,8 +986,6 @@ type VoiceCloneStartResult = {
   error?: string;
 };
 
-type BackgroundCtx = { waitUntil(promise: Promise<unknown>): void };
-
 function executionCtxOrNull(c: { executionCtx: BackgroundCtx }): BackgroundCtx | null {
   try {
     return c.executionCtx;
@@ -990,11 +1042,11 @@ async function startVoiceCloneFromInterview(
     );
     if (cloned.ok) {
       const prevClones = await env.DB.prepare(
-        `SELECT id, voice_id FROM voice_clones
+        `SELECT id, voice_id, anam_voice_id FROM voice_clones
          WHERE account_id = ? AND id != ? AND deleted_at IS NULL`,
       )
         .bind(account.id, cloneId)
-        .all<{ id: string; voice_id: string }>();
+        .all<{ id: string; voice_id: string; anam_voice_id: string | null }>();
 
       await env.DB.prepare(
         "UPDATE voice_clones SET voice_id = ?, status = 'ready' WHERE id = ?",
@@ -1009,7 +1061,10 @@ async function startVoiceCloneFromInterview(
         if (prev.voice_id && !prev.voice_id.startsWith("local-")) {
           await deleteVoice(env.ELEVENLABS_API_KEY, prev.voice_id);
         }
+        await deleteAnamVoicesFor(env, [prev.anam_voice_id]);
       }
+      // Get the voice into Anam early so a first video call waits less.
+      if (anamEnabled(env)) await ensureAnamVoice(env, null, account.name, cloneId);
       return { status: "ready", voiceId: cloned.voice_id };
     }
     await env.DB.prepare("UPDATE voice_clones SET status = 'failed' WHERE id = ?")
@@ -1025,6 +1080,33 @@ async function startVoiceCloneFromInterview(
     return { status: "cloning", voiceId: null };
   }
   return runCloneTask();
+}
+
+// Starts a clone from the account's latest interview in this group. Returns
+// null when there is no interview to clone from.
+async function cloneFromLatestInterview(
+  env: Env,
+  execCtx: BackgroundCtx | null,
+  account: { id: string; name: string },
+  groupId: string,
+  now: number,
+): Promise<string | null> {
+  const interview = await env.DB.prepare(
+    `SELECT answers_json FROM interviews
+     WHERE account_id = ? AND group_id = ?
+     ORDER BY created_at DESC LIMIT 1`,
+  )
+    .bind(account.id, groupId)
+    .first<{ answers_json: string }>();
+  if (!interview) return null;
+  const result = await startVoiceCloneFromInterview(
+    env,
+    execCtx,
+    account,
+    interview.answers_json,
+    now,
+  );
+  return result.status;
 }
 
 app.post("/api/onboarding/consent", async (c) => {
@@ -1097,24 +1179,13 @@ app.post("/api/onboarding/consent", async (c) => {
     // so build the clone now from the answers already recorded.
     const existingClone = await getLatestVoiceClone(c.env.DB, auth.account.id);
     if (!existingClone || (existingClone.status !== "ready" && existingClone.status !== "cloning")) {
-      const interview = await c.env.DB.prepare(
-        `SELECT answers_json FROM interviews
-         WHERE account_id = ? AND group_id = ?
-         ORDER BY created_at DESC LIMIT 1`,
-      )
-        .bind(auth.account.id, groupId)
-        .first<{ answers_json: string }>();
-      if (interview) {
-        voiceCloneStatus = (
-          await startVoiceCloneFromInterview(
-            c.env,
-            executionCtxOrNull(c),
-            auth.account,
-            interview.answers_json,
-            now,
-          )
-        ).status;
-      }
+      voiceCloneStatus = await cloneFromLatestInterview(
+        c.env,
+        executionCtxOrNull(c),
+        auth.account,
+        groupId,
+        now,
+      );
     }
   } else {
     await c.env.DB.prepare(
@@ -1245,6 +1316,11 @@ app.post("/api/onboarding/avatar", async (c) => {
     accountId: auth.account.id,
   });
 
+  const replaced = await c.env.DB.prepare(
+    "SELECT anam_avatar_id FROM avatar_clones WHERE account_id = ? AND deleted_at IS NULL",
+  )
+    .bind(auth.account.id)
+    .all<{ anam_avatar_id: string | null }>();
   await c.env.DB.prepare(
     "UPDATE avatar_clones SET status = 'deleted', deleted_at = ? WHERE account_id = ? AND deleted_at IS NULL",
   )
@@ -1253,10 +1329,25 @@ app.post("/api/onboarding/avatar", async (c) => {
 
   await c.env.DB.prepare(
     `INSERT INTO avatar_clones (id, account_id, provider, sample_kv_key, mime_type, status, created_at, deleted_at)
-     VALUES (?, ?, 'sync-so', ?, ?, 'ready', ?, NULL)`,
+     VALUES (?, ?, ?, ?, ?, 'ready', ?, NULL)`,
   )
-    .bind(avatarId, auth.account.id, kvKey, mimeType, now)
+    .bind(avatarId, auth.account.id, anamEnabled(c.env) ? "anam" : "sync-so", kvKey, mimeType, now)
     .run();
+
+  if (anamEnabled(c.env)) {
+    const ctx = executionCtxOrNull(c);
+    const account = auth.account;
+    const setup = async () => {
+      await deleteAnamAvatarsFor(c.env, replaced.results.map((r) => r.anam_avatar_id));
+      // Start building this face's Anam avatar (and voice) now, so the first
+      // video call does not have to wait for it.
+      await ensureAnamAvatar(c.env, null, account.name, avatarId);
+      const voice = await getLatestVoiceClone(c.env.DB, account.id);
+      if (voice?.status === "ready") await ensureAnamVoice(c.env, null, account.name, voice.id);
+    };
+    if (ctx) ctx.waitUntil(setup().catch((err) => console.error("[anam] setup failed:", err)));
+    else await setup();
+  }
 
   return c.json({
     ok: true,
@@ -1281,13 +1372,14 @@ app.delete("/api/avatar", async (c) => {
     .run();
 
   const activeAvatars = await c.env.DB.prepare(
-    "SELECT id, sample_kv_key FROM avatar_clones WHERE account_id = ? AND deleted_at IS NULL",
+    "SELECT id, sample_kv_key, anam_avatar_id FROM avatar_clones WHERE account_id = ? AND deleted_at IS NULL",
   )
     .bind(auth.account.id)
-    .all<{ id: string; sample_kv_key: string }>();
+    .all<{ id: string; sample_kv_key: string; anam_avatar_id: string | null }>();
 
   for (const row of activeAvatars.results) {
     await c.env.MEDIA_KV.delete(row.sample_kv_key).catch(() => undefined);
+    await deleteAnamAvatarsFor(c.env, [row.anam_avatar_id]);
     await c.env.DB.prepare(
       "UPDATE avatar_clones SET status = 'deleted', deleted_at = ? WHERE id = ?",
     )
@@ -1340,16 +1432,17 @@ app.delete("/api/voice", async (c) => {
     .run();
 
   const activeClones = await c.env.DB.prepare(
-    "SELECT id, voice_id FROM voice_clones WHERE account_id = ? AND deleted_at IS NULL",
+    "SELECT id, voice_id, anam_voice_id FROM voice_clones WHERE account_id = ? AND deleted_at IS NULL",
   )
     .bind(auth.account.id)
-    .all<{ id: string; voice_id: string }>();
+    .all<{ id: string; voice_id: string; anam_voice_id: string | null }>();
 
   let deletedClones = 0;
   for (const clone of activeClones.results) {
     if (clone.voice_id && !clone.voice_id.startsWith("local-")) {
       await deleteVoice(c.env.ELEVENLABS_API_KEY, clone.voice_id);
     }
+    await deleteAnamVoicesFor(c.env, [clone.anam_voice_id]);
     await c.env.DB.prepare(
       "UPDATE voice_clones SET status = 'deleted', deleted_at = ? WHERE id = ?",
     )
@@ -2011,8 +2104,23 @@ app.get("/api/practice", async (c) => {
         a.name.localeCompare(b.name),
     );
 
-  const voiceClone = await getLatestVoiceClone(c.env.DB, auth.account.id);
+  let voiceClone = await getLatestVoiceClone(c.env.DB, auth.account.id);
   const myVoiceConsent = voiceConsentedIds.has(auth.account.id);
+  // Accounts that consented after their interview (before late consent cloned
+  // on its own) have recordings but no clone: build it now. Deleting a voice
+  // also revokes consent, so this never brings back a deleted voice.
+  if (myVoiceConsent && !voiceClone) {
+    const started = await cloneFromLatestInterview(
+      c.env,
+      executionCtxOrNull(c),
+      auth.account,
+      activeGroupRow.id,
+      nowMs(),
+    );
+    if (started && started !== "no_audio_samples") {
+      voiceClone = await getLatestVoiceClone(c.env.DB, auth.account.id);
+    }
+  }
   const latestInterview = await c.env.DB.prepare(
     `SELECT context_json FROM interviews WHERE account_id = ? AND group_id = ? ORDER BY created_at DESC LIMIT 1`,
   )
@@ -2446,7 +2554,6 @@ app.post("/api/exercises", async (c) => {
     if (target.is_simulated !== 1) {
       emailCopy = await generateEmailCopy(llmConfig, {
         scenario,
-        groupName: groupInfo?.name ?? membership.name,
         groupDescription: groupInfo?.description ?? "",
       });
     }
@@ -2459,6 +2566,7 @@ app.post("/api/exercises", async (c) => {
       token,
       reportCode,
       scenario,
+      groupDescription: groupInfo?.description ?? "",
     });
 
     let deliveryStatus: string;
@@ -2587,6 +2695,23 @@ app.post("/api/exercises", async (c) => {
           console.warn(
             `[lipsync] call ${callId}: skipped, provider not configured (LIPSYNC_PROVIDER=${c.env.LIPSYNC_PROVIDER ?? "unset"}); using raw face clip`,
           );
+        } else if (getLipSyncProvider(c.env) === "anam") {
+          // The launcher's own face photo and voice clone, set up in Anam once.
+          // The call rings only after the render is done (or gives up).
+          const attempt = await tryStartAnamJob(
+            c.env,
+            executionCtxOrNull(c),
+            { id: callId, script },
+            auth.account,
+          );
+          if (attempt.state === "started") {
+            videoJobId = attempt.jobId;
+            videoStatus = "generating";
+          } else if (attempt.state === "waiting") {
+            videoStatus = "generating";
+          } else {
+            console.warn(`[lipsync] call ${callId}: anam unavailable (${attempt.reason}); using raw face clip`);
+          }
         } else if (!lipSyncAllowedFor(c.env, auth.account.email)) {
           console.warn(
             `[lipsync] call ${callId}: skipped, launcher is not ANAM_OWNER_EMAIL; using raw face clip`,
@@ -2718,7 +2843,7 @@ app.get("/api/results/:exerciseId/live", async (c) => {
   }
 
   await materializeSimulatedOutcomes(c.env.DB, undefined, exerciseId);
-  await resolveRenderingVideoCalls(c.env, { exerciseId });
+  await resolveRenderingVideoCalls(c.env, { exerciseId }, executionCtxOrNull(c));
 
   const rows = await c.env.DB.prepare(
     `SELECT em.id, em.recipient_id, a.name, a.is_simulated, em.outcome,
@@ -2830,7 +2955,7 @@ app.get("/api/calls/pending", async (c) => {
   const now = nowMs();
 
   // 1) Resolve renders still in flight. Calls do not ring while rendering.
-  await resolveRenderingVideoCalls(c.env, { recipientId: auth.account.id });
+  await resolveRenderingVideoCalls(c.env, { recipientId: auth.account.id }, executionCtxOrNull(c));
 
   // 2) Expire stale ringing calls (never ones still rendering).
   const cutoff = now - CALL_EXPIRY_MS;
@@ -2878,6 +3003,8 @@ app.get("/api/calls/pending", async (c) => {
       hasVideo: Boolean(call.video_kv_key),
       videoUrl: call.video_kv_key ? `/api/calls/${call.id}/video` : null,
       videoStatus: call.video_status || "none",
+      // A rendered video carries the caller's speech; play its own audio track.
+      videoHasVoice: Boolean(call.video_kv_key?.startsWith("call-video-cache/")),
       status: call.status,
       createdAt: call.created_at,
       expiresAt: call.created_at + CALL_EXPIRY_MS,

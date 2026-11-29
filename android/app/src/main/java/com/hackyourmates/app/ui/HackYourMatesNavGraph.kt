@@ -25,6 +25,7 @@ import androidx.navigation.navArgument
 import com.hackyourmates.app.data.AppDeepLink
 import com.hackyourmates.app.ui.components.ReportedEmailAnimationScreen
 import com.hackyourmates.app.ui.screens.AttackScreen
+import com.hackyourmates.app.ui.screens.AvatarPhotoScreen
 import com.hackyourmates.app.ui.screens.AuthHomeScreen
 import com.hackyourmates.app.ui.screens.BitesScreen
 import com.hackyourmates.app.ui.screens.IncomingCallOverlay
@@ -40,6 +41,7 @@ object Routes {
     const val JOIN = "join/{code}"
     const val INTERVIEW = "interview/{groupId}"
     const val PLAN = "plan"
+    const val AVATAR_PHOTO = "avatar_photo/{groupId}"
     const val MAIN_TABS = "main_tabs"
     const val LESSON = "lesson/{slug}"
     const val ATTACK = "attack?groupId={groupId}"
@@ -49,6 +51,7 @@ object Routes {
     fun join(code: String) = "join/${Uri.encode(code)}"
 
     fun interview(groupId: String) = "interview/${Uri.encode(groupId)}"
+    fun avatarPhoto(groupId: String) = "avatar_photo/${Uri.encode(groupId)}"
     fun lesson(slug: String) = "lesson/${Uri.encode(slug)}"
     fun attack(groupId: String) = "attack?groupId=${Uri.encode(groupId)}"
     fun bites(exerciseId: String, showCast: Boolean) =
@@ -168,12 +171,19 @@ fun HackYourMatesAppRoot(
                 arguments = listOf(navArgument("groupId") { type = NavType.StringType }),
             ) { entry ->
                 val groupId = entry.arguments?.getString("groupId").orEmpty()
-                // Skip the summary page after the voice sample and go straight into training.
+                // After the voice sample, ask for a face photo (avatar) unless the
+                // person already has one, e.g. when re-recording from Profile.
                 val finishOnboarding = {
-                    viewModel.refreshSessionAndTabs()
-                    viewModel.setTab(MainTab.LEARN)
-                    navController.navigate(Routes.MAIN_TABS) {
-                        popUpTo(0) { inclusive = true }
+                    if (uiState.user?.hasAvatarClone == true) {
+                        viewModel.refreshSessionAndTabs()
+                        viewModel.setTab(MainTab.LEARN)
+                        navController.navigate(Routes.MAIN_TABS) {
+                            popUpTo(0) { inclusive = true }
+                        }
+                    } else {
+                        navController.navigate(Routes.avatarPhoto(groupId)) {
+                            popUpTo(0) { inclusive = true }
+                        }
                     }
                 }
                 VoiceInterviewScreen(
@@ -199,6 +209,29 @@ fun HackYourMatesAppRoot(
                         viewModel.finishInterview(groupId) { finishOnboarding() }
                     },
                     onStopAudio = viewModel::stopInterviewAudio,
+                )
+            }
+
+            composable(
+                route = Routes.AVATAR_PHOTO,
+                arguments = listOf(navArgument("groupId") { type = NavType.StringType }),
+            ) { entry ->
+                val groupId = entry.arguments?.getString("groupId").orEmpty()
+                val startTraining = {
+                    viewModel.refreshSessionAndTabs()
+                    viewModel.setTab(MainTab.LEARN)
+                    navController.navigate(Routes.MAIN_TABS) {
+                        popUpTo(0) { inclusive = true }
+                    }
+                }
+                AvatarPhotoScreen(
+                    uiState = uiState,
+                    groupId = groupId,
+                    onSetVideoConsent = viewModel::setVideoConsent,
+                    onUploadAvatarPhoto = viewModel::uploadAvatarPhoto,
+                    onBack = startTraining,
+                    onHome = startTraining,
+                    onContinue = startTraining,
                 )
             }
 

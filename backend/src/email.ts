@@ -32,6 +32,49 @@ function escapeHtml(input: string): string {
     .replaceAll("'", "&#39;");
 }
 
+function buildTumHtml(p: {
+  subject: string;
+  greeting: string;
+  introParagraph: string;
+  urgencyText: string;
+  ctaLabel: string;
+  ctaTargetUrl: string;
+  footerText: string;
+}): string {
+  const blue = "#0065BD";
+  // Table-based wordmark: email clients strip SVG/CSS-heavy logos, so the TUM block letters are built from a table.
+  const logo = `<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+      <td style="background:#ffffff;color:${blue};font-family:Arial Black,Arial,Helvetica,sans-serif;font-weight:900;font-size:26px;letter-spacing:3px;padding:6px 12px;line-height:1;">TUM</td>
+      <td style="padding-left:14px;color:#ffffff;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.35;">Technische Universit&auml;t M&uuml;nchen<br/><span style="opacity:.85;">IT-Service &amp; Campus Systems</span></td>
+    </tr></table>`;
+  return `<!doctype html>
+<html lang="en">
+<body style="margin:0;padding:0;background:#e9eef3;font-family:Arial,Helvetica,sans-serif;color:#1a1a1a;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#e9eef3;padding:24px 0;"><tr><td align="center">
+    <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;width:100%;background:#ffffff;">
+      <tr><td style="background:${blue};padding:18px 28px;">${logo}</td></tr>
+      <tr><td style="padding:30px 28px 8px;">
+        <h1 style="margin:0 0 18px;font-size:20px;line-height:1.3;color:${blue};font-weight:700;">${escapeHtml(p.subject)}</h1>
+        <p style="margin:0 0 14px;font-size:15px;line-height:1.6;">${escapeHtml(p.greeting)}</p>
+        <p style="margin:0 0 14px;font-size:15px;line-height:1.6;">${escapeHtml(p.introParagraph)}</p>
+        <p style="margin:0 0 24px;font-size:15px;line-height:1.6;font-weight:bold;">${escapeHtml(p.urgencyText)}</p>
+        <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td style="background:${blue};">
+          <a href="${escapeHtml(p.ctaTargetUrl)}" style="display:inline-block;color:#ffffff;text-decoration:none;font-weight:bold;font-size:15px;padding:12px 26px;">${escapeHtml(p.ctaLabel)}</a>
+        </td></tr></table>
+        <p style="margin:24px 0 0;font-size:14px;line-height:1.6;">Kind regards,<br/>Your TUM IT-Service Team</p>
+      </td></tr>
+      <tr><td style="padding:24px 28px 0;"><div style="border-top:3px solid ${blue};"></div></td></tr>
+      <tr><td style="padding:14px 28px 26px;font-size:12px;line-height:1.6;color:#666666;">
+        Technische Universit&auml;t M&uuml;nchen &middot; Arcisstra&szlig;e 21 &middot; 80333 M&uuml;nchen<br/>
+        ${escapeHtml(p.footerText)}<br/>
+        <span style="color:#999999;">This is an automated message. Please do not reply.</span>
+      </td></tr>
+    </table>
+  </td></tr></table>
+</body>
+</html>`;
+}
+
 export function buildExerciseEmail(params: {
   fromName?: string;
   fromAddress?: string;
@@ -41,10 +84,16 @@ export function buildExerciseEmail(params: {
   scenario: string;
   /** Optional copy tailored to the group description; replaces the generic subject/intro/urgency. */
   copy?: { subject: string; intro: string; urgency: string; senderName?: string } | null;
+  /** Group description, used to pick institutional branding (e.g. TUM). */
+  groupDescription?: string;
 }): BuiltExerciseEmail {
+  const isTum = /\bTUM\b|technical university of munich|technische universit[aä]t m[uü]nchen/i.test(
+    params.groupDescription ?? "",
+  );
   const isCredit = params.scenario === "tuition-credit";
   const fromName =
     params.copy?.senderName?.trim() ||
+    (isTum ? "TUM IT-Service" : "") ||
     params.fromName?.trim() ||
     (isCredit ? "Billing Team" : "IT Services");
   const fromAddress = params.fromAddress?.trim() || "it-support@account-verify-portal.com";
@@ -162,7 +211,9 @@ export function buildExerciseEmail(params: {
     footerText,
   ].join("\n");
 
-  const html = `<!doctype html>
+  const html = isTum
+    ? buildTumHtml({ subject, greeting, introParagraph, urgencyText, ctaLabel, ctaTargetUrl, footerText })
+    : `<!doctype html>
 <html lang="en">
 <body style="margin:0;padding:24px;background:#f4f6f5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#17242b;">
   <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #d9e1dd;border-radius:14px;padding:28px;">

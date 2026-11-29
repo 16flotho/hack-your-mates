@@ -38,7 +38,7 @@ import com.hackyourmates.app.ui.theme.Sun
 import com.hackyourmates.app.ui.theme.Teal
 import com.hackyourmates.app.ui.theme.White
 
-private val OnboardingSteps = listOf("Join", "Voice", "Plan")
+private val OnboardingSteps = listOf("Join", "Voice", "Photo")
 
 /**
  * Chunky three-segment "level" bar shown on every onboarding screen.

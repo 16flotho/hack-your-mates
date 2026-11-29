@@ -191,10 +191,41 @@ async function topState(serial) {
   return { top: out.match(/ u\d+ ([\w.]+)\//)?.[1] || "", awake: wake ? wake === "Awake" : null };
 }
 
+// Debug builds of the app write their visible texts to logcat (tag HYM_SCREEN, see
+// ScreenTextReporter.kt) within ~250 ms of a change, plus a heartbeat every 2 s.
+// While those arrive, uiautomator is skipped entirely. Older builds fall back to it.
+const APP_PACKAGE = "com.hackyourmates.app";
+const APP_TEXTS_FRESH_MS = 5000;
+const appTextsFresh = (w) => w.appTexts && Date.now() - w.appTexts.at < APP_TEXTS_FRESH_MS;
+
+async function logcatLoop(serial, w) {
+  while (Date.now() < w.wantedUntil) {
+    await new Promise((resolve) => {
+      const child = spawn(ADB, ["-s", serial, "logcat", "-v", "raw", "-T", "1", "-s", "HYM_SCREEN:I"], { stdio: ["ignore", "pipe", "ignore"] });
+      let partial = "";
+      let buf = null;
+      child.stdout.setEncoding("utf8");
+      child.stdout.on("data", (chunk) => {
+        const lines = (partial + chunk).split(/\r?\n/);
+        partial = lines.pop();
+        for (const line of lines) {
+          if (line === "B") buf = [];
+          else if (line.startsWith("T ") && buf) buf.push(line.slice(2));
+          else if (line === "E" && buf) { w.appTexts = { texts: buf, at: Date.now() }; buf = null; }
+        }
+      });
+      const stopTimer = setInterval(() => { if (Date.now() >= w.wantedUntil) child.kill("SIGTERM"); }, 1000);
+      child.on("exit", () => { clearInterval(stopTimer); resolve(); });
+      child.on("error", () => { clearInterval(stopTimer); resolve(); });
+    });
+    await sleep(1000);
+  }
+}
+
 function watch(serial) {
   let w = watchers.get(serial);
   if (!w) {
-    w = { wantedUntil: 0, dump: null, top: "", awake: null, running: false };
+    w = { wantedUntil: 0, dump: null, appTexts: null, top: "", awake: null, running: false };
     watchers.set(serial, w);
   }
   w.wantedUntil = Date.now() + 15000;
@@ -202,17 +233,20 @@ function watch(serial) {
     w.running = true;
     const dumpLoop = async () => {
       while (Date.now() < w.wantedUntil) {
+        // Not needed while the app reports its own texts, or while another app is
+        // in front (those screens are detected by package name alone).
+        if (appTextsFresh(w) || (w.top && w.top !== APP_PACKAGE)) { await sleep(300); continue; }
         try { w.dump = await dumpScreen(serial); } catch { await sleep(1000); }
-        await sleep(800);
+        await sleep(300);
       }
     };
     const topLoop = async () => {
       while (Date.now() < w.wantedUntil) {
         try { Object.assign(w, await topState(serial)); } catch {}
-        await sleep(700);
+        await sleep(300);
       }
     };
-    Promise.all([dumpLoop(), topLoop()]).finally(() => { w.running = false; });
+    Promise.all([dumpLoop(), topLoop(), logcatLoop(serial, w)]).finally(() => { w.running = false; });
   }
   return w;
 }
@@ -221,9 +255,12 @@ function screen(serial) {
   const w = watch(serial);
   const dump = w.dump;
   const pkg = w.top || dump?.package || "";
+  if (appTextsFresh(w) && (!w.top || w.top === APP_PACKAGE)) {
+    return { serial, package: APP_PACKAGE, awake: w.awake, texts: w.appTexts.texts, age: Date.now() - w.appTexts.at, source: "app" };
+  }
   // If the foreground app changed since the last dump, its texts are stale.
   const fresh = dump && (!w.top || !dump.package || dump.package === w.top);
-  return { serial, package: pkg, awake: w.awake, texts: fresh ? dump.texts : [], age: dump ? Date.now() - dump.at : null };
+  return { serial, package: pkg, awake: w.awake, texts: fresh ? dump.texts : [], age: dump ? Date.now() - dump.at : null, source: "uiautomator" };
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

@@ -15,6 +15,7 @@ import com.hackyourmates.app.data.AppDeepLink
 import com.hackyourmates.app.data.DeepLinkParser
 import com.hackyourmates.app.ui.AppViewModel
 import com.hackyourmates.app.ui.HackYourMatesAppRoot
+import com.hackyourmates.app.ui.ScreenTextReporter
 import com.hackyourmates.app.ui.theme.HackYourMatesTheme
 import com.hackyourmates.app.calls.IncomingCalls
 
@@ -39,6 +40,7 @@ class MainActivity : ComponentActivity() {
                     pendingDeepLink = pendingDeepLink,
                     onDeepLinkHandled = { pendingDeepLink = null },
                 )
+                ScreenTextReporter()
             }
         }
     }

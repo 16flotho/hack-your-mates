@@ -25,5 +25,9 @@ REPLICATE_AUDIO_FIELD=""
 ANAM_API_KEY=""
 ANAM_AVATAR_ID=""
 ANAM_VOICE_ID=""
-# Login email of the person the avatar depicts. Required: without it Anam is not used.
+# Login email of the person ANAM_AVATAR_ID depicts (fallback avatar). Everyone else
+# gets their own Anam avatar made from their uploaded face photo.
 ANAM_OWNER_EMAIL=""
+# "1" imports each person's ElevenLabs voice clone into Anam so the video speaks
+# in their own voice. This stores ELEVENLABS_API_KEY with Anam. Off: stock ANAM_VOICE_ID.
+ANAM_IMPORT_VOICES=""

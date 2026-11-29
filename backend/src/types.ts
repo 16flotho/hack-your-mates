@@ -24,6 +24,9 @@ export interface Env {
   ANAM_VOICE_ID?: string;
   // Login email of the person the Anam avatar depicts; nobody else may use it.
   ANAM_OWNER_EMAIL?: string;
+  // "1" imports each person's ElevenLabs clone into Anam (shares the
+  // ElevenLabs key with Anam). Off: renders use the stock ANAM_VOICE_ID.
+  ANAM_IMPORT_VOICES?: string;
   FCM_SERVICE_ACCOUNT?: string;
 }
 
@@ -86,6 +89,9 @@ export interface VoiceCloneRow {
   status: string;
   created_at: number;
   deleted_at: number | null;
+  anam_voice_id?: string | null;
+  anam_voice_status?: string;
+  anam_updated_at?: number | null;
 }
 
 export interface VideoConsentRow {
@@ -106,6 +112,9 @@ export interface AvatarCloneRow {
   status: string;
   created_at: number;
   deleted_at: number | null;
+  anam_avatar_id?: string | null;
+  anam_status?: string;
+  anam_updated_at?: number | null;
 }
 
 export interface ExerciseRow {

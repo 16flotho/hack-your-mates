@@ -549,18 +549,39 @@ fun SettingsIcon(
         val w = this.size.width
         val h = this.size.height
         val stroke = w * 0.095f
-        val center = Offset(w * 0.5f, h * 0.5f)
-        drawCircle(tint, radius = w * 0.16f, center = center, style = Stroke(width = stroke))
-        drawCircle(tint, radius = w * 0.32f, center = center, style = Stroke(width = stroke))
-        val offsets = listOf(
-            Offset(0.5f, 0.08f) to Offset(0.5f, 0.18f),
-            Offset(0.5f, 0.82f) to Offset(0.5f, 0.92f),
-            Offset(0.08f, 0.5f) to Offset(0.18f, 0.5f),
-            Offset(0.82f, 0.5f) to Offset(0.92f, 0.5f),
-        )
-        offsets.forEach { (s, e) ->
-            drawLine(tint, Offset(w * s.x, h * s.y), Offset(w * e.x, h * e.y), strokeWidth = stroke * 1.15f, cap = StrokeCap.Round)
+        val cx = w * 0.5f
+        val cy = h * 0.5f
+        val teeth = 8
+        val outerR = w * 0.45f
+        val innerR = w * 0.33f
+        val step = (2 * Math.PI / teeth).toFloat()
+        val toothHalf = step * 0.20f // half angular width of a tooth tip
+        val rootHalf = step * 0.30f // half angular width of a tooth base
+        val gear = Path()
+        for (i in 0 until teeth) {
+            val a = i * step - (Math.PI / 2).toFloat()
+            fun pt(angle: Float, r: Float) =
+                Offset(cx + r * kotlin.math.cos(angle), cy + r * kotlin.math.sin(angle))
+            val p1 = pt(a - rootHalf, innerR)
+            val p2 = pt(a - toothHalf, outerR)
+            val p3 = pt(a + toothHalf, outerR)
+            val p4 = pt(a + rootHalf, innerR)
+            if (i == 0) gear.moveTo(p1.x, p1.y) else gear.lineTo(p1.x, p1.y)
+            gear.lineTo(p2.x, p2.y)
+            gear.lineTo(p3.x, p3.y)
+            gear.lineTo(p4.x, p4.y)
+            // connect along the body to the next tooth's root
+            val next = a + step - rootHalf
+            val mid = pt((a + rootHalf + next) / 2f, innerR)
+            gear.lineTo(mid.x, mid.y)
         }
+        gear.close()
+        drawPath(
+            gear,
+            tint,
+            style = Stroke(width = stroke * 0.9f, join = StrokeJoin.Round, cap = StrokeCap.Round),
+        )
+        drawCircle(tint, radius = w * 0.13f, center = Offset(cx, cy), style = Stroke(width = stroke))
     }
 }
 

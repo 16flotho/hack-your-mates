@@ -5,6 +5,7 @@ import app from "../src/index";
 import { sendCallPush } from "../src/push";
 import * as pushModule from "../src/push";
 import * as videoModule from "../src/video";
+import { ensureAnamAvatar } from "../src/anam";
 import type { Env } from "../src/types";
 import { NodeSqliteD1Database } from "./d1-adapter";
 import { InMemoryKVNamespace, MockSendEmail } from "./mocks";
@@ -22,7 +23,10 @@ function createTestEnv(overrides?: Partial<Env>) {
   const deliveryMigration = readFileSync(resolve(process.cwd(), "migrations/0002_delivery_addresses.sql"), "utf8");
   const pushMigration = readFileSync(resolve(process.cwd(), "migrations/0003_push_devices.sql"), "utf8");
   const videoMigration = readFileSync(resolve(process.cwd(), "migrations/0004_video_calls.sql"), "utf8");
-  const db = new NodeSqliteD1Database(`${MIGRATION_SQL}\n${deliveryMigration}\n${pushMigration}\n${videoMigration}`);
+  const anamMigration = readFileSync(resolve(process.cwd(), "migrations/0005_anam_per_user.sql"), "utf8");
+  const db = new NodeSqliteD1Database(
+    `${MIGRATION_SQL}\n${deliveryMigration}\n${pushMigration}\n${videoMigration}\n${anamMigration}`,
+  );
   const kvStore = new InMemoryKVNamespace();
   const mediaKv = kvStore as unknown as KVNamespace;
   const email = new MockSendEmail();
@@ -502,6 +506,49 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
     const delVoiceData = (await delVoiceRes.json()) as { deletedClones: number };
     expect(delVoiceData.deletedClones).toBe(1);
     expect(deletedVoices).toContain("cloned-sam-voice-123");
+  });
+
+  it("builds a missing voice clone on practice load for accounts that consented after their interview", async () => {
+    const { env } = createTestEnv();
+    const joinRes = await req(env, "/api/join/UNICREW", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Sam", email: "sam@uni.example" }),
+    });
+    const { token, account } = (await joinRes.json()) as {
+      token: string;
+      account: { id: string };
+    };
+
+    const form = new FormData();
+    form.append("questionIndex", "0");
+    form.append("question", "Why do you want to join Jonas's group?");
+    form.append("audio", new Blob([new Uint8Array([1, 2, 3, 4])], { type: "audio/webm" }), "q0.webm");
+    expect((await req(env, "/api/onboarding/interview/answer", { method: "POST", body: form }, token)).status).toBe(200);
+    expect(
+      (
+        await req(
+          env,
+          "/api/onboarding/interview/finish",
+          { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" },
+          token,
+        )
+      ).status,
+    ).toBe(200);
+
+    // Consent stored by an older backend that did not clone on late consent.
+    await env.DB.prepare(
+      `INSERT INTO voice_consents (id, account_id, group_id, consented_at, text_version, revoked_at)
+       VALUES ('late-consent', ?, 'grp-unicrew', ?, 'v1-demo-2026-11', NULL)`,
+    )
+      .bind(account.id, Date.now())
+      .run();
+
+    const practiceRes = await req(env, "/api/practice", {}, token);
+    expect(practiceRes.status).toBe(200);
+    const practice = (await practiceRes.json()) as { hasVoiceClone: boolean; voiceCloneStatus: string };
+    expect(practice.hasVoiceClone).toBe(true);
+    expect(practice.voiceCloneStatus).toBe("ready");
   });
 
   it("LLM & TTS graceful fallback when API keys are unconfigured", async () => {
@@ -1731,6 +1778,110 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
       const tts = fetchCalls.filter((call) => call.url.includes("/text-to-speech/"));
       expect(tts.length).toBeGreaterThan(0);
       expect(tts.every((call) => call.url.includes("/text-to-speech/own-voice"))).toBe(true);
+    });
+
+    it("renders with the launcher's own Anam avatar and holds the call until it is done", async () => {
+      let avatarReady = false;
+      const anamRequests: string[] = [];
+      const baseFetch = globalThis.fetch;
+      const json = (body: unknown, status = 200) =>
+        new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          const method = init?.method ?? "GET";
+          if (url === "https://api.anam.ai/v1/avatars" && method === "POST") {
+            anamRequests.push("create avatar");
+            return json({ id: "anam-av-1" }, 201);
+          }
+          if (url.startsWith("https://api.anam.ai/v1/avatars/anam-av-1")) {
+            if (method === "DELETE") {
+              anamRequests.push("delete avatar");
+              return json({ message: "Avatar deleted successfully" });
+            }
+            return json({ id: "anam-av-1", videoUrl: avatarReady ? "https://anam.example/p.mp4" : null });
+          }
+          return baseFetch(input, init);
+        }),
+      );
+      // Nobody owns the shared avatar, so only the per-user avatar can render.
+      const t = await setup({ ANAM_OWNER_EMAIL: "" });
+      expect(anamRequests).toEqual(["create avatar"]);
+      await t.consent(true, true);
+      const push = vi.spyOn(pushModule, "sendCallPush").mockResolvedValue(undefined);
+      const render = vi
+        .spyOn(videoModule, "createLipSyncJob")
+        .mockResolvedValue({ ok: true, jobId: "job", status: "PENDING" });
+      const status = vi
+        .spyOn(videoModule, "getLipSyncJobStatus")
+        .mockResolvedValue({ ok: true, status: "PROCESSING" });
+      vi.spyOn(videoModule, "downloadVideoAsset").mockResolvedValue({
+        ok: true,
+        video: new Uint8Array([9]).buffer,
+        contentType: "video/mp4",
+      });
+
+      expect((await t.launch()).status).toBe(201);
+      // Avatar still being built: no render yet, and the call does not ring.
+      expect(render).not.toHaveBeenCalled();
+      expect(await t.pending()).toBeNull();
+
+      avatarReady = true;
+      expect(await t.pending()).toBeNull();
+      expect(render).toHaveBeenCalledTimes(1);
+      expect(render.mock.calls[0]![1]).toMatchObject({ avatarId: "anam-av-1", voiceId: "v" });
+      expect(push).not.toHaveBeenCalled();
+
+      status.mockResolvedValue({ ok: true, status: "COMPLETED", outputUrl: "https://render.example/v.mp4" });
+      expect(await t.pending()).toMatchObject({ callType: "video", videoStatus: "ready", videoHasVoice: true });
+      expect(push).toHaveBeenCalledTimes(1);
+
+      // Deleting the face also deletes it at Anam.
+      await req(t.env, "/api/avatar", { method: "DELETE" }, t.launcher.token);
+      expect(anamRequests).toContain("delete avatar");
+    });
+
+    it("recovers an avatar whose creation outlived the Worker's background time", async () => {
+      const t = await setup({ ANAM_OWNER_EMAIL: "" });
+      const row = await t.env.DB.prepare(
+        "SELECT id FROM avatar_clones WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT 1",
+      ).first<{ id: string }>();
+      const claimedAt = Date.now() - 40_000;
+      // Claimed, then cut off before the id came back.
+      await t.env.DB.prepare(
+        "UPDATE avatar_clones SET anam_status = 'creating', anam_avatar_id = NULL, anam_updated_at = ? WHERE id = ?",
+      )
+        .bind(claimedAt, row!.id)
+        .run();
+      const baseFetch = globalThis.fetch;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+          if (url.startsWith("https://api.anam.ai/v1/avatars?")) {
+            return ok({
+              data: [
+                { id: "other", displayName: "HYM Someone", createdAt: new Date(claimedAt).toISOString() },
+                {
+                  id: "anam-recovered",
+                  displayName: `HYM Launcher ${row!.id.slice(0, 8)}`,
+                  createdAt: new Date(claimedAt + 33_000).toISOString(),
+                },
+              ],
+            });
+          }
+          if (url.startsWith("https://api.anam.ai/v1/avatars/anam-recovered")) {
+            return ok({ id: "anam-recovered", videoUrl: "https://anam.example/p.mp4" });
+          }
+          return baseFetch(input, init);
+        }),
+      );
+      expect(await ensureAnamAvatar(t.env, null, "Launcher", row!.id)).toEqual({
+        status: "ready",
+        avatarId: "anam-recovered",
+      });
     });
 
     it("refuses a video call without a ready voice clone", async () => {

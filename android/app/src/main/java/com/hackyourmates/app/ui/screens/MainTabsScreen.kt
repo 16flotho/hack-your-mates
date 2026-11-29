@@ -914,6 +914,15 @@ private fun PracticeTabContent(
                 }
             }
 
+            if (activeGroup.description.isNotBlank()) {
+                Text(
+                    text = activeGroup.description,
+                    color = Ink,
+                    fontSize = 15.sp,
+                    lineHeight = 21.sp,
+                )
+            }
+
             // Invite code box + Invite friends share sheet
             Row(
                 modifier = Modifier

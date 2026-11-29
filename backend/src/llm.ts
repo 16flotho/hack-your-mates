@@ -249,7 +249,6 @@ export async function generateCallScript(
 
 export interface EmailCopyParams {
   scenario: string;
-  groupName: string;
   /** The only source of scenario context: what the group creator wrote about the group. */
   groupDescription: string;
 }
@@ -276,7 +275,7 @@ export async function generateEmailCopy(
 
   const prompt = [
     "Write the copy for ONE clearly consented phishing-awareness training email (a simulation sent between friends in a training group).",
-    "Make it feel specific to this group using ONLY the group name and description below, while keeping it a believable but fake phishing pretext with the usual red flags (urgency, request to log in).",
+    "Make it feel specific to this group using ONLY the group description below, while keeping it a believable but fake phishing pretext with the usual red flags (urgency, request to log in).",
     "Do not use or invent any other facts about the members.",
     "Respond ONLY with valid JSON having keys:",
     '- "senderName": display name of the fake sending organisation/department that fits the group, max 50 chars',
@@ -286,7 +285,6 @@ export async function generateEmailCopy(
     "Do not include URLs, email addresses, or personal data.",
     "",
     `Scenario: ${params.scenario}`,
-    `Group: ${params.groupName}`,
     `Group description: ${description}`,
   ].join("\n");
 

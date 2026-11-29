@@ -55,6 +55,11 @@ object CallMedia {
         } else {
             null
         }
+        if (video != null && call.videoHasVoice) {
+            // The render carries the speech; its own track keeps lips and voice in sync.
+            val file = video.await()
+            return@coroutineScope CallMediaFiles(audio = file, video = file)
+        }
         val audio = async {
             api.downloadAuthorizedAudio(call.audioUrl ?: "/api/calls/${call.id}/audio", "call_${call.id}")
         }

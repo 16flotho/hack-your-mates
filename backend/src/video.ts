@@ -14,6 +14,9 @@ export interface LipSyncJobInput {
   videoUrl?: string;
   audioUrl?: string;
   script?: string;
+  // anam: per-user avatar / voice; default to ANAM_AVATAR_ID / ANAM_VOICE_ID.
+  avatarId?: string;
+  voiceId?: string;
   // Anam requires an Idempotency-Key per create; pass a stable id (e.g. callId).
   idempotencyKey?: string;
 }
@@ -69,11 +72,9 @@ export function lipSyncProviderConfigured(env: Env): boolean {
         env.REPLICATE_API_TOKEN?.trim() && env.REPLICATE_LIPSYNC_VERSION?.trim(),
       );
     case "anam":
-      return Boolean(
-        env.ANAM_API_KEY?.trim() &&
-          env.ANAM_AVATAR_ID?.trim() &&
-          env.ANAM_VOICE_ID?.trim(),
-      );
+      // Avatars and voices are per user (made from their photo and voice clone);
+      // ANAM_AVATAR_ID / ANAM_VOICE_ID are only fallbacks.
+      return Boolean(env.ANAM_API_KEY?.trim());
     default:
       return Boolean(env.SYNC_API_KEY?.trim());
   }
@@ -424,8 +425,8 @@ async function createAnamJob(
   input: LipSyncJobInput,
 ): Promise<LipSyncCreateResult> {
   const key = env.ANAM_API_KEY?.trim();
-  const avatarId = env.ANAM_AVATAR_ID?.trim();
-  const voiceId = env.ANAM_VOICE_ID?.trim();
+  const avatarId = input.avatarId?.trim() || env.ANAM_AVATAR_ID?.trim();
+  const voiceId = input.voiceId?.trim() || env.ANAM_VOICE_ID?.trim();
   if (!key) {
     return { ok: false, error: "ANAM_API_KEY is not configured" };
   }
@@ -449,7 +450,8 @@ async function createAnamJob(
         // Anam requires an Idempotency-Key on every create.
         "Idempotency-Key": input.idempotencyKey?.trim() || crypto.randomUUID(),
       },
-      body: JSON.stringify({ script, avatarId, voiceId }),
+      // We download the MP4 right away, so Anam keeps it only briefly.
+      body: JSON.stringify({ script, avatarId, voiceId, retentionSeconds: 3600 }),
     });
 
     if (!response.ok) {
@@ -522,5 +524,182 @@ async function getAnamJobStatus(
       ok: false,
       error: `Anam status error: ${err instanceof Error ? err.message : String(err)}`,
     };
+  }
+}
+
+// ----------------------------------------------------------------------------
+// Per-user Anam avatars and voices
+// ----------------------------------------------------------------------------
+
+export type AnamCreateResult = { ok: true; id: string } | { ok: false; error: string };
+
+function anamKey(env: Env): string | null {
+  return env.ANAM_API_KEY?.trim() || null;
+}
+
+// Anam display names must be 3-50 characters.
+export function anamDisplayName(personName: string): string {
+  const name = `HYM ${personName.trim() || "user"}`.slice(0, 50);
+  return name.length >= 3 ? name : `${name}   `.slice(0, 3);
+}
+
+// Creates a custom avatar from a face photo. The avatar is usable once its
+// preview video exists (see getAnamAvatarReady).
+export async function createAnamAvatar(
+  env: Env,
+  photo: ArrayBuffer,
+  mimeType: string,
+  displayName: string,
+): Promise<AnamCreateResult> {
+  const key = anamKey(env);
+  if (!key) return { ok: false, error: "ANAM_API_KEY is not configured" };
+  if (photo.byteLength > 4.5 * 1024 * 1024) {
+    return { ok: false, error: "Photo is larger than Anam's 4.5 MB limit" };
+  }
+  try {
+    const ext = mimeType === "image/png" ? "png" : mimeType === "image/webp" ? "webp" : "jpg";
+    const form = new FormData();
+    form.append("displayName", displayName);
+    form.append("imageFile", new Blob([photo], { type: mimeType }), `face.${ext}`);
+    const response = await fetch(`${ANAM_API_BASE_URL}/avatars`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key}` },
+      body: form,
+    });
+    if (!response.ok) {
+      const detail = await response.text().catch(() => "");
+      return { ok: false, error: `Anam avatar create failed (${response.status}): ${detail.slice(0, 200)}` };
+    }
+    const data = (await response.json()) as { id?: string };
+    return data.id ? { ok: true, id: data.id } : { ok: false, error: "Anam avatar response missing id" };
+  } catch (err) {
+    return { ok: false, error: `Anam avatar error: ${err instanceof Error ? err.message : String(err)}` };
+  }
+}
+
+// Finds a custom avatar by display name, created at or after `since` (ms).
+// Creating an avatar can outlast a Worker's background time, so its id may
+// never come back to us; this recovers it.
+export async function findAnamAvatarByName(
+  env: Env,
+  displayName: string,
+  since: number,
+): Promise<string | null> {
+  const key = anamKey(env);
+  if (!key) return null;
+  try {
+    const response = await fetch(`${ANAM_API_BASE_URL}/avatars?perPage=100`, {
+      headers: { Authorization: `Bearer ${key}` },
+    });
+    if (!response.ok) return null;
+    const data = (await response.json()) as {
+      data?: Array<{ id?: string; displayName?: string; createdAt?: string }>;
+    };
+    const match = (data.data ?? []).find(
+      (a) =>
+        a.id &&
+        a.displayName === displayName &&
+        (!a.createdAt || Date.parse(a.createdAt) >= since - 5_000),
+    );
+    return match?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export type AnamAvatarState =
+  | { ok: true; ready: boolean }
+  | { ok: false; gone: boolean; error: string };
+
+// Anam has no status field: an avatar is ready once its videoUrl is set.
+export async function getAnamAvatarReady(env: Env, avatarId: string): Promise<AnamAvatarState> {
+  const key = anamKey(env);
+  if (!key) return { ok: false, gone: false, error: "ANAM_API_KEY is not configured" };
+  try {
+    const response = await fetch(`${ANAM_API_BASE_URL}/avatars/${encodeURIComponent(avatarId)}`, {
+      headers: { Authorization: `Bearer ${key}` },
+    });
+    if (!response.ok) {
+      return {
+        ok: false,
+        gone: response.status === 404 || response.status === 410,
+        error: `Anam avatar status failed (${response.status})`,
+      };
+    }
+    const data = (await response.json()) as { videoUrl?: string | null };
+    return { ok: true, ready: Boolean(data.videoUrl) };
+  } catch (err) {
+    return { ok: false, gone: false, error: `Anam avatar status error: ${err instanceof Error ? err.message : String(err)}` };
+  }
+}
+
+// Hard delete: the face must not stay with Anam after the person removes it.
+export async function deleteAnamAvatar(env: Env, avatarId: string): Promise<boolean> {
+  const key = anamKey(env);
+  if (!key) return false;
+  try {
+    const response = await fetch(
+      `${ANAM_API_BASE_URL}/avatars/${encodeURIComponent(avatarId)}?hard=true`,
+      { method: "DELETE", headers: { Authorization: `Bearer ${key}` } },
+    );
+    return response.ok || response.status === 404;
+  } catch {
+    return false;
+  }
+}
+
+// Imports an ElevenLabs voice clone into Anam using our ElevenLabs key, so the
+// rendered video speaks in the person's own voice. Synchronous (up to ~90 s).
+export async function importAnamVoice(
+  env: Env,
+  elevenLabsVoiceId: string,
+  displayName: string,
+): Promise<AnamCreateResult> {
+  const key = anamKey(env);
+  const elevenKey = env.ELEVENLABS_API_KEY?.trim();
+  if (!key) return { ok: false, error: "ANAM_API_KEY is not configured" };
+  if (!elevenKey) return { ok: false, error: "ELEVENLABS_API_KEY is not configured" };
+  try {
+    const saved = await fetch(`${ANAM_API_BASE_URL}/voices/elevenlabs-key`, {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ apiKey: elevenKey }),
+    });
+    if (!saved.ok) {
+      const detail = await saved.text().catch(() => "");
+      return { ok: false, error: `Anam ElevenLabs key save failed (${saved.status}): ${detail.slice(0, 200)}` };
+    }
+    const response = await fetch(`${ANAM_API_BASE_URL}/voice-imports`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider: "ELEVENLABS",
+        providerVoiceId: elevenLabsVoiceId,
+        useOrganizationKey: true,
+        displayName,
+      }),
+    });
+    if (!response.ok) {
+      const detail = await response.text().catch(() => "");
+      return { ok: false, error: `Anam voice import failed (${response.status}): ${detail.slice(0, 200)}` };
+    }
+    const data = (await response.json()) as { id?: string };
+    return data.id ? { ok: true, id: data.id } : { ok: false, error: "Anam voice import response missing id" };
+  } catch (err) {
+    return { ok: false, error: `Anam voice import error: ${err instanceof Error ? err.message : String(err)}` };
+  }
+}
+
+export async function deleteAnamVoice(env: Env, voiceId: string): Promise<boolean> {
+  const key = anamKey(env);
+  if (!key) return false;
+  try {
+    const response = await fetch(`${ANAM_API_BASE_URL}/voices/${encodeURIComponent(voiceId)}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${key}` },
+    });
+    return response.ok || response.status === 404;
+  } catch {
+    return false;
   }
 }

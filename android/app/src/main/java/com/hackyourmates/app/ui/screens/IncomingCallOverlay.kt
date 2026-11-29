@@ -171,7 +171,7 @@ fun IncomingCallOverlay(
             }),
     ) {
         if (isVideoPlaying) {
-            CallVideo(videoPath = callState.videoFilePath!!)
+            CallVideo(videoPath = callState.videoFilePath!!, speechInVideo = call.videoHasVoice)
             // Dim top and bottom so the name and controls stay readable, face stays clear.
             Box(
                 modifier = Modifier
@@ -346,7 +346,7 @@ private enum class StreamQuality { LOW, STALLED, MEDIUM, HD }
  * on disk, so this is purely presentational.
  */
 @Composable
-private fun CallVideo(videoPath: String) {
+private fun CallVideo(videoPath: String, speechInVideo: Boolean = false) {
     var quality by remember(videoPath) { mutableStateOf(StreamQuality.LOW) }
     LaunchedEffect(videoPath) {
         delay(1300)
@@ -384,7 +384,9 @@ private fun CallVideo(videoPath: String) {
             // Freeze the picture during the stall, then carry on.
             LaunchedEffect(quality, videoView) {
                 val view = videoView ?: return@LaunchedEffect
-                if (quality == StreamQuality.STALLED) view.pause() else if (!view.isPlaying) view.start()
+                // A render's speech plays from the same file in sync; pausing would split them.
+                if (quality == StreamQuality.STALLED && !speechInVideo) view.pause()
+                else if (!view.isPlaying) view.start()
             }
             val blur = when (quality) {
                 StreamQuality.LOW, StreamQuality.STALLED -> 22.dp
@@ -411,8 +413,9 @@ private fun CallVideo(videoPath: String) {
                                 if (mp.videoWidth > 0 && mp.videoHeight > 0) {
                                     aspect = mp.videoWidth.toFloat() / mp.videoHeight
                                 }
-                                mp.isLooping = true
-                                // The cloned voice plays separately; the clip stays silent.
+                                // A plain face clip loops behind the voice; a render plays once.
+                                mp.isLooping = !speechInVideo
+                                // The voice plays separately (for a render, from the same file).
                                 mp.setVolume(0f, 0f)
                                 start()
                                 videoView = this

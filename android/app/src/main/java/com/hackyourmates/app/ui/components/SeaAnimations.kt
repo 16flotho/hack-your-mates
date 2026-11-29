@@ -341,7 +341,6 @@ fun ReportedEmailAnimationScreen(
             onActionClick = onContinue,
             reduceMotion = reduceMotion,
         )
-        TopSecurityBar(onBackClick = onBack, onHomeClick = onHome)
     }
 }
 

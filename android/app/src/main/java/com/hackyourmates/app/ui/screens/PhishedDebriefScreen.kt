@@ -177,11 +177,6 @@ fun PhishedDebriefScreen(
                 isRevealedLoading = uiState.isRevealingExercise,
                 onSeeWhyClick = { onRevealAndStartDebrief(token) },
             )
-            TopSecurityBar(
-                accountName = detail?.recipientName,
-                onBackClick = onBack,
-                onHomeClick = onHome,
-            )
         }
         return
     }
