@@ -195,6 +195,9 @@ fun HackYourMatesAppRoot(
                         }
                     },
                     onSetVoiceConsent = viewModel::setVoiceConsent,
+                    onFinishInterview = {
+                        viewModel.finishInterview(groupId) { finishOnboarding() }
+                    },
                     onStopAudio = viewModel::stopInterviewAudio,
                 )
             }
@@ -206,7 +209,7 @@ fun HackYourMatesAppRoot(
                         uiState.activeGroupId ?: uiState.practiceData?.activeGroup?.id.orEmpty()
                     },
                     onSetVideoConsent = viewModel::setVideoConsent,
-                    onUploadAvatarVideo = viewModel::uploadAvatarVideo,
+                    onUploadAvatarPhoto = viewModel::uploadAvatarPhoto,
                     onBack = navigateBackOrHome,
                     onHome = navigateHome,
                     onLetsGo = {
@@ -247,7 +250,7 @@ fun HackYourMatesAppRoot(
                     },
                     onDeleteVoice = viewModel::deleteVoiceClone,
                     onSetVideoConsent = viewModel::setVideoConsent,
-                    onUploadAvatarVideo = viewModel::uploadAvatarVideo,
+                    onUploadAvatarPhoto = viewModel::uploadAvatarPhoto,
                     onDeleteAvatar = viewModel::deleteAvatarClone,
                     onSignOut = {
                         viewModel.signOut {

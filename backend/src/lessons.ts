@@ -1,13 +1,30 @@
 import { RESTORED_CHAPTERS } from "./restored-lessons";
 
+/** Short "learn why" part shown only after a wrong answer: an animated clip plus plain text. */
+export interface LessonExplainer {
+  title: string;
+  /** Clip frames, played in order. `highlight` is a phrase in the question scene to mark on that frame. */
+  steps: { caption: string; highlight?: string }[];
+  /** Two or three very simple sentences shown under the clip. */
+  text: string[];
+  /** Optional real video; the app falls back to the animated clip when absent. */
+  videoUrl?: string;
+}
+
 export interface LessonQuestion {
   id: string;
-  kind: "choice" | "spot";
+  /** choice = single choice, spot = multiple choice, text = free-text field, tap = tap phrases in the scene. */
+  kind: "choice" | "spot" | "text" | "tap";
   prompt: string;
   scene: { sender: string; body: string } | null;
+  /** For kind "tap" these are phrases inside the scene body that can be tapped. */
   options: string[];
   answers: number[];
   explanation: string;
+  /** For kind "text": the answer counts as correct if it contains any of these (case-insensitive). */
+  acceptedAnswers?: string[];
+  placeholder?: string;
+  explainer?: LessonExplainer;
 }
 
 export interface LessonDefinition {
@@ -50,38 +67,71 @@ const DEMO_PATH_LESSONS: LessonDefinition[] = [
     isDemoPath: true,
     isMission: false,
     content: [
-      "Scammers borrow the name of an organisation you trust and create urgency around a data leak or account notice.",
-      "A familiar logo or formal sign-off proves nothing. Always check the sender domain and where the button actually goes.",
+      "Phishing emails pretend to come from someone you trust: your bank, your uni, a shop.",
+      "They want you to click fast. The trick is to slow down and check who really sent it.",
     ],
     questions: [
       {
         id: "mod-01-q1",
         kind: "choice",
-        prompt:
-          "An email claims your account will be suspended in 24 hours after a data leak. What is the safest next step?",
+        prompt: "Your account will be suspended in 24 hours, says this email. What do you do?",
         scene: {
           sender: "IT Support <it-support@account-verify-portal.com>",
           body: "Your account will be suspended within 24 hours. Tap Log in to re-verify.",
         },
         options: [
-          "Tap Log in right away because it mentions the real data leak.",
-          "Visit the official website yourself or contact support using a saved number.",
-          "Reply with your password to keep your account active.",
+          "Tap Log in right away.",
+          "Open the official website myself and check there.",
+          "Reply with my password.",
         ],
         answers: [1],
-        explanation:
-          "Go to the official site yourself or use contact details you already trust. Look-alike domains and deadlines are classic traps.",
+        explanation: "Open the real website yourself. Never log in through an urgent email.",
+        explainer: {
+          title: "Why you should open the site yourself",
+          steps: [
+            { caption: "This email looks official." },
+            { caption: "But look at the sender's address.", highlight: "account-verify-portal.com" },
+            { caption: "The deadline is there to rush you.", highlight: "24 hours" },
+            { caption: "The button can lead anywhere.", highlight: "Log in" },
+            { caption: "Safe move: type the real address yourself." },
+          ],
+          text: [
+            "Anyone can put a trusted name on an email.",
+            "The part after the @ shows who really sent it.",
+            "If it's urgent, go to the real website yourself, not through the button.",
+          ],
+        },
       },
       {
         id: "mod-01-q2",
-        kind: "choice",
-        prompt:
-          "True or false: if an email uses a name you trust and has zero spelling mistakes, it is safe to log in through its link.",
-        scene: null,
-        options: ["True", "False"],
-        answers: [1],
-        explanation:
-          "AI tools write flawless emails and copy public branding easily. Always verify the domain and channel.",
+        kind: "spot",
+        prompt: "Which of these are red flags? Pick all that apply.",
+        scene: {
+          sender: "StreamBox Billing <billing@streambox-payments.co>",
+          body: "Dear customer,\nYour payment failed. Update your card within 12 hours or your account will be closed.\n[Update payment]",
+        },
+        options: [
+          "The sender domain isn't the company's site",
+          "\"Dear customer\" instead of your name",
+          "A 12-hour deadline with a threat",
+          "The email has a subject line",
+        ],
+        answers: [0, 1, 2],
+        explanation: "Odd domain, generic greeting and a threat with a deadline are all red flags.",
+        explainer: {
+          title: "Three red flags in one email",
+          steps: [
+            { caption: "Red flag 1: a domain that isn't the real company.", highlight: "streambox-payments.co" },
+            { caption: "Red flag 2: they don't know your name.", highlight: "Dear customer" },
+            { caption: "Red flag 3: a short deadline plus a threat.", highlight: "within 12 hours" },
+            { caption: "A subject line is normal. Every email has one." },
+          ],
+          text: [
+            "Real companies usually call you by your name.",
+            "Pressure + threat = slow down.",
+            "Check your account in the real app instead.",
+          ],
+        },
       },
     ],
   },

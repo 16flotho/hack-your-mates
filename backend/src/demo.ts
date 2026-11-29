@@ -15,7 +15,6 @@ const SIMULATED_FRIENDS = [
   { id: "sim-maya", name: "Maya Lind", email: "maya@sim.hackyourmates.local" },
   { id: "sim-leo", name: "Leo Becker", email: "leo@sim.hackyourmates.local" },
   { id: "sim-nina", name: "Nina Patel", email: "nina@sim.hackyourmates.local" },
-  { id: "sim-jonas", name: "Lukas Weber", email: "jonas@sim.hackyourmates.local" },
 ] as const;
 
 export async function ensureDemoSeeded(db: D1Database): Promise<{
@@ -271,7 +270,7 @@ export async function resetDemoState(
     db.prepare("DELETE FROM groups WHERE invite_code != ?").bind(DEMO_INVITE_CODE),
   ]);
 
-  // 6. Re-seed the demo owner + Uni crew + 4 simulated friends
+  // 6. Re-seed the demo owner + Uni crew + 3 simulated friends
   const seeded = await ensureDemoSeeded(db);
 
   // Ensure the owner's consent is active and clean

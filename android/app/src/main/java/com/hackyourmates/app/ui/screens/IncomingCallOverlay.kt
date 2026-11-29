@@ -3,6 +3,7 @@ package com.hackyourmates.app.ui.screens
 import android.app.Activity
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.animation.core.LinearEasing
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -38,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
@@ -45,6 +48,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -99,9 +103,10 @@ fun IncomingCallOverlay(
     var muted by remember { mutableStateOf(false) }
     var speaker by remember { mutableStateOf(true) }
 
-    LaunchedEffect(phase) {
+    LaunchedEffect(phase, callState.connected) {
         when (phase) {
             IncomingCallUiPhase.PLAYING -> {
+                if (!callState.connected) return@LaunchedEffect
                 if (connectedAt == 0L) connectedAt = System.currentTimeMillis()
                 while (true) {
                     elapsedSec = (System.currentTimeMillis() - connectedAt) / 1000
@@ -152,6 +157,7 @@ fun IncomingCallOverlay(
 
     // Video call being played: show the caller's face clip fullscreen behind the controls.
     val isVideoPlaying = phase == IncomingCallUiPhase.PLAYING &&
+        callState.connected &&
         call.callType == "video" &&
         !callState.videoFilePath.isNullOrBlank()
 
@@ -165,38 +171,7 @@ fun IncomingCallOverlay(
             }),
     ) {
         if (isVideoPlaying) {
-            val videoPath = callState.videoFilePath!!
-            var aspect by remember(videoPath) { mutableStateOf<Float?>(null) }
-            BoxWithConstraints(
-                modifier = Modifier.fillMaxSize().clipToBounds(),
-                contentAlignment = Alignment.Center,
-            ) {
-                // Center-crop: cover the screen whatever the clip's orientation.
-                val videoSize = aspect?.let { ratio ->
-                    if (maxWidth / maxHeight > ratio) {
-                        Modifier.requiredSize(maxWidth, maxWidth / ratio)
-                    } else {
-                        Modifier.requiredSize(maxHeight * ratio, maxHeight)
-                    }
-                } ?: Modifier.fillMaxSize()
-                AndroidView(
-                    factory = { ctx ->
-                        android.widget.VideoView(ctx).apply {
-                            setVideoPath(videoPath)
-                            setOnPreparedListener { mp ->
-                                if (mp.videoWidth > 0 && mp.videoHeight > 0) {
-                                    aspect = mp.videoWidth.toFloat() / mp.videoHeight
-                                }
-                                mp.isLooping = true
-                                // The cloned voice plays separately; the clip stays silent.
-                                mp.setVolume(0f, 0f)
-                                start()
-                            }
-                        }
-                    },
-                    modifier = videoSize,
-                )
-            }
+            CallVideo(videoPath = callState.videoFilePath!!)
             // Dim top and bottom so the name and controls stay readable, face stays clear.
             Box(
                 modifier = Modifier
@@ -361,3 +336,107 @@ private fun VideoOffIcon(tint: Color, size: Dp) {
 }
 
 private fun formatDuration(totalSec: Long): String = "%02d:%02d".format(totalSec / 60, totalSec % 60)
+
+/** Stages of a video stream settling in, like a real call adapting its bitrate. */
+private enum class StreamQuality { LOW, STALLED, MEDIUM, HD }
+
+/**
+ * The caller's face, starting the way a real video call does: blocky low-bitrate
+ * frames, a short stall with a spinner, then a sharpening picture. Media is already
+ * on disk, so this is purely presentational.
+ */
+@Composable
+private fun CallVideo(videoPath: String) {
+    var quality by remember(videoPath) { mutableStateOf(StreamQuality.LOW) }
+    LaunchedEffect(videoPath) {
+        delay(1300)
+        quality = StreamQuality.STALLED
+        delay(700)
+        quality = StreamQuality.MEDIUM
+        delay(900)
+        quality = StreamQuality.HD
+    }
+
+    // The caller's face sample is a still photo; a lip-synced render is a video.
+    val facePhoto = remember(videoPath) {
+        runCatching { android.graphics.BitmapFactory.decodeFile(videoPath) }.getOrNull()
+    }
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (facePhoto != null) {
+            // Downscaled copies drawn without filtering look like low-bitrate frames.
+            val low = remember(facePhoto) { facePhoto.downscaled(28) }
+            val medium = remember(facePhoto) { facePhoto.downscaled(9) }
+            val frame = when (quality) {
+                StreamQuality.LOW, StreamQuality.STALLED -> low
+                StreamQuality.MEDIUM -> medium
+                StreamQuality.HD -> facePhoto
+            }
+            androidx.compose.foundation.Image(
+                bitmap = frame.asImageBitmap(),
+                contentDescription = null,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                filterQuality = if (quality == StreamQuality.HD) FilterQuality.Medium else FilterQuality.None,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            var aspect by remember(videoPath) { mutableStateOf<Float?>(null) }
+            var videoView by remember(videoPath) { mutableStateOf<android.widget.VideoView?>(null) }
+            // Freeze the picture during the stall, then carry on.
+            LaunchedEffect(quality, videoView) {
+                val view = videoView ?: return@LaunchedEffect
+                if (quality == StreamQuality.STALLED) view.pause() else if (!view.isPlaying) view.start()
+            }
+            val blur = when (quality) {
+                StreamQuality.LOW, StreamQuality.STALLED -> 22.dp
+                StreamQuality.MEDIUM -> 7.dp
+                StreamQuality.HD -> 0.dp
+            }
+            BoxWithConstraints(
+                modifier = Modifier.fillMaxSize().clipToBounds().blur(blur),
+                contentAlignment = Alignment.Center,
+            ) {
+                // Center-crop: cover the screen whatever the clip's orientation.
+                val videoSize = aspect?.let { ratio ->
+                    if (maxWidth / maxHeight > ratio) {
+                        Modifier.requiredSize(maxWidth, maxWidth / ratio)
+                    } else {
+                        Modifier.requiredSize(maxHeight * ratio, maxHeight)
+                    }
+                } ?: Modifier.fillMaxSize()
+                AndroidView(
+                    factory = { ctx ->
+                        android.widget.VideoView(ctx).apply {
+                            setVideoPath(videoPath)
+                            setOnPreparedListener { mp ->
+                                if (mp.videoWidth > 0 && mp.videoHeight > 0) {
+                                    aspect = mp.videoWidth.toFloat() / mp.videoHeight
+                                }
+                                mp.isLooping = true
+                                // The cloned voice plays separately; the clip stays silent.
+                                mp.setVolume(0f, 0f)
+                                start()
+                                videoView = this
+                            }
+                        }
+                    },
+                    modifier = videoSize,
+                )
+            }
+        }
+        if (quality == StreamQuality.STALLED) {
+            CircularProgressIndicator(
+                color = Color.White.copy(alpha = 0.85f),
+                strokeWidth = 3.dp,
+                modifier = Modifier.align(Alignment.Center).size(40.dp),
+            )
+        }
+    }
+}
+
+private fun android.graphics.Bitmap.downscaled(factor: Int): android.graphics.Bitmap =
+    android.graphics.Bitmap.createScaledBitmap(
+        this,
+        (width / factor).coerceAtLeast(1),
+        (height / factor).coerceAtLeast(1),
+        true,
+    )

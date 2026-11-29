@@ -70,7 +70,7 @@ fun PlanScreen(
     uiState: AppUiState,
     groupId: String,
     onSetVideoConsent: (groupId: String, enabled: Boolean) -> Unit,
-    onUploadAvatarVideo: (android.net.Uri) -> Unit,
+    onUploadAvatarPhoto: (android.net.Uri) -> Unit,
     onBack: () -> Unit,
     onHome: () -> Unit,
     onLetsGo: () -> Unit,
@@ -207,7 +207,7 @@ fun PlanScreen(
                 }
                 ConsentToggleCard(
                     title = "Use my face for practice video calls to this group",
-                    description = "Optional. Your face clip and voice can be used to simulate a video call. Only exercises inside this group can use it. You can turn this off or delete the clip anytime in settings.",
+                    description = "Optional. Your face photo and voice can be used to simulate a video call. Only exercises inside this group can use it. You can turn this off or delete the photo anytime in settings.",
                     checked = videoOn,
                     onCheckedChange = { onSetVideoConsent(groupId, it) },
                     icon = { VideoIcon(tint = if (videoOn) Teal else Ink, size = 22.dp) },
@@ -220,19 +220,19 @@ fun PlanScreen(
                 if (videoOn) {
                     val context = LocalContext.current
                     var pendingCaptureUri by remember { mutableStateOf<android.net.Uri?>(null) }
-                    val captureVideoLauncher = rememberLauncherForActivityResult(
-                        contract = ActivityResultContracts.CaptureVideo(),
+                    val takePhotoLauncher = rememberLauncherForActivityResult(
+                        contract = ActivityResultContracts.TakePicture(),
                     ) { saved ->
                         val uri = pendingCaptureUri
                         if (saved && uri != null) {
-                            onUploadAvatarVideo(uri)
+                            onUploadAvatarPhoto(uri)
                         }
                     }
-                    val pickVideoLauncher = rememberLauncherForActivityResult(
+                    val pickPhotoLauncher = rememberLauncherForActivityResult(
                         contract = ActivityResultContracts.GetContent(),
                     ) { uri ->
                         if (uri != null) {
-                            onUploadAvatarVideo(uri)
+                            onUploadAvatarPhoto(uri)
                         }
                     }
                     val hasAvatar = uiState.user?.hasAvatarClone == true ||
@@ -248,7 +248,7 @@ fun PlanScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "FACE VIDEO SAMPLE",
+                                text = "FACE PHOTO",
                                 style = MonoTextStyles.Kicker,
                                 color = Teal,
                             )
@@ -268,9 +268,9 @@ fun PlanScreen(
                         Spacer(Modifier.height(6.dp))
                         Text(
                             text = if (hasAvatar) {
-                                "Your face video is ready for group-only video scam calls."
+                                "Your face photo is ready for group-only video scam calls."
                             } else {
-                                "Record or pick a short 10s front-facing clip so friends can simulate video calls with your face."
+                                "Take or pick one clear, front-facing photo so friends can simulate video calls with your face. No video needed."
                             },
                             color = Muted,
                             fontSize = 13.sp,
@@ -278,16 +278,16 @@ fun PlanScreen(
                         )
                         Spacer(Modifier.height(12.dp))
                         SecurityButton(
-                            text = if (hasAvatar) "Re-record face video" else "Record face video",
+                            text = if (hasAvatar) "Retake face photo" else "Take face photo",
                             onClick = {
-                                val file = File(context.cacheDir, "face_capture_${System.currentTimeMillis()}.mp4")
+                                val file = File(context.cacheDir, "face_capture_${System.currentTimeMillis()}.jpg")
                                 val uri = FileProvider.getUriForFile(
                                     context,
                                     "${context.packageName}.fileprovider",
                                     file,
                                 )
                                 pendingCaptureUri = uri
-                                captureVideoLauncher.launch(uri)
+                                takePhotoLauncher.launch(uri)
                             },
                             enabled = !uiState.isUploadingAvatar,
                             variant = SecurityButtonVariant.Primary,
@@ -296,8 +296,8 @@ fun PlanScreen(
                         )
                         Spacer(Modifier.height(8.dp))
                         SecurityButton(
-                            text = "Choose video file",
-                            onClick = { pickVideoLauncher.launch("video/*") },
+                            text = "Choose a photo",
+                            onClick = { pickPhotoLauncher.launch("image/*") },
                             enabled = !uiState.isUploadingAvatar,
                             variant = SecurityButtonVariant.Secondary,
                             compact = true,

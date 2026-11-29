@@ -26,18 +26,39 @@ export const RESTORED_CHAPTERS: ChapterDefinition[] = [
         "questions": [
           {
             "id": "university-link-q1",
-            "kind": "choice",
-            "prompt": "A message promises a refund and says you must act today. What is the safest next step?",
-            "scene": null,
+            "kind": "tap",
+            "prompt": "Tap every red flag in this email.",
+            "scene": {
+              "sender": "Email",
+              "body": "From: IT Service Desk <helpdesk@uni-account-help.example>\nSubject: Mailbox full\n\nDear Student,\nyour mailbox is full. Confirm your login within 2 hours or new emails will be deleted.\n[Confirm login]\n\nThanks, IT Service Desk"
+            },
             "options": [
-              "Open the link in the message because it uses the familiar logo.",
-              "Visit the official site yourself or contact the organisation using known details.",
-              "Reply with your password to confirm your account."
+              "uni-account-help.example",
+              "Dear Student",
+              "within 2 hours",
+              "Thanks, IT Service Desk"
             ],
             "answers": [
-              1
+              0,
+              1,
+              2
             ],
-            "explanation": "Go to the official site yourself or use contact details you already trust. A logo is easy to copy."
+            "explanation": "The odd domain, the generic greeting and the 2-hour deadline are red flags. A friendly sign-off proves nothing.",
+            "explainer": {
+              "title": "Three red flags, one harmless line",
+              "steps": [
+                { "caption": "Looks like a normal IT email, right?" },
+                { "caption": "Red flag: that's not your uni's real domain.", "highlight": "uni-account-help.example" },
+                { "caption": "Red flag: your uni knows your name.", "highlight": "Dear Student" },
+                { "caption": "Red flag: a tiny deadline to make you panic.", "highlight": "within 2 hours" },
+                { "caption": "The sign-off is harmless. Anyone can write it.", "highlight": "Thanks, IT Service Desk" }
+              ],
+              "text": [
+                "Check the domain after the @ first.",
+                "No name + rush = be careful.",
+                "When in doubt, open the uni portal yourself."
+              ]
+            }
           },
           {
             "id": "university-link-q2",

@@ -36,6 +36,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -130,7 +131,7 @@ fun MainTabsScreen(
     onRecordVoice: () -> Unit,
     onDeleteVoice: () -> Unit,
     onSetVideoConsent: (groupId: String, enabled: Boolean) -> Unit,
-    onUploadAvatarVideo: (android.net.Uri) -> Unit,
+    onUploadAvatarPhoto: (android.net.Uri) -> Unit,
     onDeleteAvatar: () -> Unit,
     onSignOut: () -> Unit,
     onClearUnlockBanner: () -> Unit,
@@ -227,8 +228,8 @@ fun MainTabsScreen(
                 showSettingsDialog = false
             },
             onSetVideoConsent = onSetVideoConsent,
-            onUploadAvatarVideo = { uri ->
-                onUploadAvatarVideo(uri)
+            onUploadAvatarPhoto = { uri ->
+                onUploadAvatarPhoto(uri)
                 showSettingsDialog = false
             },
             onDeleteAvatar = {
@@ -430,8 +431,8 @@ private fun LearnTabContent(
         }
 
         // Place the demo modules alongside the other lessons in Chapter 1.
-        // Sequential unlock: only the first unfinished module is available; every module after it
-        // stays locked until the one before it is secured.
+        // Sequential unlock: only the first unfinished lesson is available; every lesson after it
+        // stays locked until the previous lesson (not mission) is secured.
         var previousSecured = true
         learn.chapters.forEach { chapter ->
             val displayedChapter = if (chapter.number == 1) {
@@ -450,8 +451,9 @@ private fun LearnTabContent(
                         locked = true,
                         lockReason = module.lockReason ?: "Finish the previous lesson to unlock",
                     )
-                    // The first unfinished module is the available one; later modules wait for it.
-                    previousSecured = secured
+                    // The first unfinished lesson is the available one; later lessons wait for it.
+                    // Missions never block the next lesson, so lesson 2 opens right after lesson 1.
+                    if (module.kind != "mission") previousSecured = secured
                     gated
                 },
             )
@@ -1122,7 +1124,7 @@ private fun PracticeTabContent(
                                     )
                                 }
                                 Text(
-                                    text = "${row.displayXp} XP",
+                                    text = "${row.displayPoints} pts",
                                     color = Navy,
                                     fontWeight = FontWeight.Black,
                                     fontSize = 18.sp,
@@ -1311,7 +1313,8 @@ private fun LatestAttackGraph(members: List<GroupMemberDto>, rows: List<AttackLo
                         )
                     }
                     Text(name, color = Navy, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-                    val label = if (isAttacker) "Attacker" else outcome?.let { attackOutcome(it).second }
+                    // The attacker is obvious from the outgoing arrows, so only targets get a status line.
+                    val label = if (isAttacker) null else outcome?.let { attackOutcome(it).second }
                     if (label != null) Text(label, color = color, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
             }
@@ -1325,7 +1328,7 @@ private fun AccountSettingsDialog(
     onRecordVoice: () -> Unit,
     onDeleteVoice: () -> Unit,
     onSetVideoConsent: (groupId: String, enabled: Boolean) -> Unit,
-    onUploadAvatarVideo: (android.net.Uri) -> Unit,
+    onUploadAvatarPhoto: (android.net.Uri) -> Unit,
     onDeleteAvatar: () -> Unit,
     onOpenServerTools: () -> Unit,
     onSignOut: () -> Unit,
@@ -1341,19 +1344,19 @@ private fun AccountSettingsDialog(
 
     val context = androidx.compose.ui.platform.LocalContext.current
     var pendingCaptureUri by remember { mutableStateOf<android.net.Uri?>(null) }
-    val captureVideoLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-        contract = androidx.activity.result.contract.ActivityResultContracts.CaptureVideo(),
+    val takePhotoLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.TakePicture(),
     ) { saved ->
         val uri = pendingCaptureUri
         if (saved && uri != null) {
-            onUploadAvatarVideo(uri)
+            onUploadAvatarPhoto(uri)
         }
     }
-    val pickVideoLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+    val pickPhotoLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.GetContent(),
     ) { uri ->
         if (uri != null) {
-            onUploadAvatarVideo(uri)
+            onUploadAvatarPhoto(uri)
         }
     }
 
@@ -1404,7 +1407,7 @@ private fun AccountSettingsDialog(
                 )
                 HorizontalDivider(color = Line)
                 Text(
-                    text = "FACE VIDEO & AVATAR",
+                    text = "FACE PHOTO & AVATAR",
                     style = MonoTextStyles.Kicker,
                     color = Teal,
                 )
@@ -1425,25 +1428,25 @@ private fun AccountSettingsDialog(
                 }
                 Text(
                     text = when {
-                        hasAvatar && videoOn -> "Your face video sample is active for group-only video calls."
-                        hasAvatar -> "A face video sample is stored, but this group may not use it."
-                        videoOn -> "No face video sample stored yet. Record or upload a 10s clip."
-                        else -> "Turn on the choice above to add a face video."
+                        hasAvatar && videoOn -> "Your face photo is active for group-only video calls."
+                        hasAvatar -> "A face photo is stored, but this group may not use it."
+                        videoOn -> "No face photo stored yet. Take or upload one photo."
+                        else -> "Turn on the choice above to add a face photo."
                     },
                     color = Muted,
                     fontSize = 13.sp,
                 )
                 SecurityButton(
-                    text = if (hasAvatar) "Re-record face video" else "Record face video",
+                    text = if (hasAvatar) "Retake face photo" else "Take face photo",
                     onClick = {
-                        val file = java.io.File(context.cacheDir, "face_capture_${System.currentTimeMillis()}.mp4")
+                        val file = java.io.File(context.cacheDir, "face_capture_${System.currentTimeMillis()}.jpg")
                         val uri = androidx.core.content.FileProvider.getUriForFile(
                             context,
                             "${context.packageName}.fileprovider",
                             file,
                         )
                         pendingCaptureUri = uri
-                        captureVideoLauncher.launch(uri)
+                        takePhotoLauncher.launch(uri)
                     },
                     enabled = videoOn && !uiState.isUploadingAvatar,
                     variant = SecurityButtonVariant.Primary,
@@ -1451,8 +1454,8 @@ private fun AccountSettingsDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 SecurityButton(
-                    text = "Choose video file",
-                    onClick = { pickVideoLauncher.launch("video/*") },
+                    text = "Choose a photo",
+                    onClick = { pickPhotoLauncher.launch("image/*") },
                     enabled = videoOn && !uiState.isUploadingAvatar,
                     variant = SecurityButtonVariant.Secondary,
                     compact = true,
@@ -1460,7 +1463,7 @@ private fun AccountSettingsDialog(
                 )
                 if (hasAvatar) {
                     SecurityButton(
-                        text = "Delete face video",
+                        text = "Delete face photo",
                         onClick = onDeleteAvatar,
                         variant = SecurityButtonVariant.Attack,
                         compact = true,
@@ -1516,12 +1519,38 @@ private fun NewOrJoinGroupDialog(
                     label = "New group name",
                     placeholder = "Study buddies",
                 )
-                SecurityTextField(
-                    value = groupDesc,
-                    onValueChange = { groupDesc = it },
-                    label = "Description (optional)",
-                    placeholder = "Spotting uni scams together",
-                )
+                Surface(
+                    color = Navy.copy(alpha = 0.06f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.5.dp, Navy.copy(alpha = 0.25f)),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "What is your group about?",
+                            color = Navy,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 16.sp,
+                        )
+                        Text(
+                            text = "This description shapes every practice email: it is used to write a tailored phishing message that fits your group's world (like your uni, club, or team).",
+                            color = Muted,
+                            fontSize = 14.sp,
+                            lineHeight = 19.sp,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        SecurityTextField(
+                            value = groupDesc,
+                            onValueChange = { groupDesc = it },
+                            label = "Group description",
+                            placeholder = "e.g. Uni crew from TUM: exams, Moodle, tutor groups, campus jobs",
+                            hint = "The more specific, the more realistic the email. Optional.",
+                            singleLine = false,
+                        )
+                    }
+                }
                 SecurityButton(
                     text = "Create group",
                     onClick = { onCreateGroup(groupName, groupDesc) },

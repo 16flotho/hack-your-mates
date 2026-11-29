@@ -177,7 +177,7 @@ pnpm --dir backend exec wrangler tail hackyourmates-backend
 ```
 
 ### Seeding Demo Attack History
-`backend/scripts/seed-demo-history.mjs` fills the `Uni crew` group with five past attacks (12 days ago up to yesterday, newest one by Jonas to all four friends) so the Practice tab's latest-attack graph, attack log, and ranking XP look lived-in. It only writes a D1 batch file, which you then apply; all rows use `seed-` ids and the batch replaces earlier seed rows. Re-run it after `POST /api/demo/reset` or before a demo to keep timestamps fresh.
+`backend/scripts/seed-demo-history.mjs` fills the `Uni crew` group with five past attacks (12 days ago up to yesterday, newest one by Jonas to all three friends) so the Practice tab's latest-attack graph, attack log, and ranking XP look lived-in. It only writes a D1 batch file, which you then apply; all rows use `seed-` ids and the batch replaces earlier seed rows. Re-run it after `POST /api/demo/reset` or before a demo to keep timestamps fresh.
 
 ```sh
 node backend/scripts/seed-demo-history.mjs            # prints expected ranking + batch file path

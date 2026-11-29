@@ -483,7 +483,7 @@ fun PhishedDebriefScreen(
                                 }
                                 Spacer(Modifier.height(8.dp))
                                 Text(
-                                    text = detail?.wrapUpMessage ?: "+1 point for $launcherName. Next lesson unlocked: Calls from friends.",
+                                    text = detail?.wrapUpMessage ?: "+1 point for $launcherName, because this fake email fooled you. Now you know what to look for.",
                                     color = Navy,
                                     fontWeight = FontWeight.ExtraBold,
                                     fontSize = 20.sp,

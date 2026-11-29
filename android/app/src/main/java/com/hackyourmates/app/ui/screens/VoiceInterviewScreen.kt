@@ -91,6 +91,7 @@ fun VoiceInterviewScreen(
     onStopAndUploadRecording: () -> Unit,
     onSubmitTypedAnswer: (String) -> Unit,
     onSetVoiceConsent: (groupId: String, enabled: Boolean) -> Unit = { _, _ -> },
+    onFinishInterview: () -> Unit = {},
     onStopAudio: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -153,6 +154,17 @@ fun VoiceInterviewScreen(
                 OnboardingProgress(step = 2)
                 Spacer(Modifier.height(24.dp))
 
+                if (uiState.interviewAnswersDone) {
+                    VoiceConsentStep(
+                        voiceOn = voiceOn,
+                        busy = uiState.isLoading || uiState.isUploadingAnswer,
+                        errorMessage = uiState.errorMessage,
+                        onToggle = { onSetVoiceConsent(groupId, it) },
+                        onContinue = onFinishInterview,
+                    )
+                    return@Column
+                }
+
                 Text(
                     text = "Tell us about you",
                     color = Navy,
@@ -181,26 +193,6 @@ fun VoiceInterviewScreen(
                     )
                     Spacer(Modifier.height(12.dp))
                 }
-
-                // Voice-for-attacks opt-in (off by default, switch on before recording)
-                OffsetShadowCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    borderColor = if (voiceOn) Ink else Line,
-                    containerColor = if (voiceOn) TealSoft else White,
-                    cornerRadius = 12.dp,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                ) {
-                    ConsentSwitchRow(
-                        title = "Clone my voice for group calls",
-                        description = "Lets your mates send practice calls in your voice, only inside this group. Delete it anytime.",
-                        checked = voiceOn,
-                        onCheckedChange = { onSetVoiceConsent(groupId, it) },
-                        icon = { MicIcon(tint = if (voiceOn) Teal else Muted, size = 22.dp) },
-                        enabled = !uiState.isLoading && !busy,
-                    )
-                }
-
-                Spacer(Modifier.height(18.dp))
 
                 // Question card
                 OffsetShadowCard(
@@ -347,10 +339,6 @@ fun VoiceInterviewScreen(
                             )
                         }
 
-                        if (voiceOn) {
-                            Spacer(Modifier.height(18.dp))
-                            VoiceSampleMeter(seconds = uiState.totalInterviewSeconds)
-                        }
                     }
                 } else {
                     OffsetShadowCard(
@@ -441,4 +429,59 @@ private fun VoiceSampleMeter(seconds: Int, targetSeconds: Int = 30) {
             )
         }
     }
+}
+
+/** The slide after the last interview answer: opt in (or not) to cloning the voice just recorded. */
+@Composable
+private fun VoiceConsentStep(
+    voiceOn: Boolean,
+    busy: Boolean,
+    errorMessage: String?,
+    onToggle: (Boolean) -> Unit,
+    onContinue: () -> Unit,
+) {
+    Text(
+        text = "Use your voice?",
+        color = Navy,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 28.sp,
+        lineHeight = 32.sp,
+        letterSpacing = (-0.6).sp,
+    )
+    Spacer(Modifier.height(6.dp))
+    Text(
+        text = "Thanks! One last choice before your plan is ready.",
+        color = Muted,
+        fontSize = 15.sp,
+        lineHeight = 21.sp,
+    )
+    Spacer(Modifier.height(18.dp))
+    if (!errorMessage.isNullOrBlank()) {
+        SecurityBanner(text = errorMessage, isError = true)
+        Spacer(Modifier.height(12.dp))
+    }
+    OffsetShadowCard(
+        modifier = Modifier.fillMaxWidth(),
+        borderColor = if (voiceOn) Ink else Line,
+        containerColor = if (voiceOn) TealSoft else White,
+        cornerRadius = 12.dp,
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+    ) {
+        ConsentSwitchRow(
+            title = "Clone my voice for group calls",
+            description = "Lets your mates send practice calls in your voice, only inside this group. Delete it anytime.",
+            checked = voiceOn,
+            onCheckedChange = onToggle,
+            icon = { MicIcon(tint = if (voiceOn) Teal else Muted, size = 22.dp) },
+            enabled = !busy,
+        )
+    }
+    Spacer(Modifier.height(24.dp))
+    SecurityButton(
+        text = if (busy) "Please wait..." else "Continue",
+        onClick = onContinue,
+        enabled = !busy,
+        modifier = Modifier.fillMaxWidth(),
+        trailingIcon = { ArrowRightIcon(tint = if (!busy) White else DisabledText, size = 18.dp) },
+    )
 }

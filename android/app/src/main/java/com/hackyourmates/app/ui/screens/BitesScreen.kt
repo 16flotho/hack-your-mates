@@ -96,7 +96,7 @@ fun BitesScreen(
     val live = uiState.liveResults
     val hookedCount = live?.effectiveHookedCount ?: 0
     val spottedCount = live?.spottedCount ?: 0
-    val totalCount = live?.totalCount?.takeIf { it > 0 } ?: 5
+    val totalCount = live?.totalCount?.takeIf { it > 0 } ?: 0
     val recipients = live?.recipients.orEmpty()
 
     DotGridBackground {
@@ -140,7 +140,7 @@ fun BitesScreen(
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = BitesFormatter.headline(hookedCount, totalCount),
+                        text = if (totalCount > 0) BitesFormatter.headline(hookedCount, totalCount) else "Casting the line...",
                         color = White,
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 28.sp,

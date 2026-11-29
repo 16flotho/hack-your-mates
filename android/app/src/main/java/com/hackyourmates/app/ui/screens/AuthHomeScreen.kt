@@ -132,7 +132,7 @@ fun AuthHomeScreen(
             )
             Spacer(Modifier.height(12.dp))
             Text(
-                text = "Send practice scams inside a group that opted in. Spot theirs, fool yours, earn XP.",
+                text = "Send practice scams inside a group that opted in. Spot theirs, fool yours, earn points.",
                 color = Muted,
                 fontSize = 15.sp,
                 lineHeight = 22.sp,
@@ -320,7 +320,7 @@ fun ServerAndDemoToolsDialog(
                     color = Muted,
                 )
                 Text(
-                    text = "Restore Jonas and the four demo friends. This removes other accounts, groups, exercises and their voice clones for everyone using this server.",
+                    text = "Restore Jonas and the three demo friends. This removes other accounts, groups, exercises and their voice clones for everyone using this server.",
                     color = Navy,
                 )
                 SecurityButton(

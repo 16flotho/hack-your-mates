@@ -12,8 +12,8 @@
 // Then apply the printed file:
 //   CLOUDFLARE_ACCOUNT_ID=<account id> pnpm --dir backend exec cf d1 query <database id> --batch @<file>
 //
-// Expects the default demo accounts (acc-paul, sim-maya, sim-leo, sim-nina,
-// sim-jonas) and group grp-unicrew, as restored by POST /api/demo/reset.
+// Expects the default demo accounts (acc-paul, sim-maya, sim-leo, sim-nina)
+// and group grp-unicrew, as restored by POST /api/demo/reset.
 // Timestamps are relative to "now", so re-run it before a demo to keep
 // "yesterday" fresh.
 import { randomBytes } from "node:crypto";
@@ -27,7 +27,6 @@ const NAMES = {
   "sim-maya": "Maya Lind",
   "sim-leo": "Leo Becker",
   "sim-nina": "Nina Patel",
-  "sim-jonas": "Lukas Weber",
 };
 const H = 3600_000;
 const D = 24 * H;
@@ -60,11 +59,11 @@ const SCENARIOS = {
 // [daysAgo, launcher, scenario, channels, { recipient: outcome }]
 // The last entry is the newest attack, so it drives the "Latest attack" graph.
 const HISTORY = [
-  [12.2, "sim-maya", "tuition-credit", "email", { "acc-paul": "reported", "sim-leo": "clicked", "sim-nina": "reported", "sim-jonas": "clicked" }],
-  [9.1, "sim-leo", "university-account-reverification", "email", { "acc-paul": "clicked", "sim-maya": "reported", "sim-jonas": "clicked" }],
-  [6.4, "sim-nina", "tuition-credit", "email,voice_call", { "acc-paul": "reported", "sim-maya": "clicked", "sim-leo": "reported", "sim-jonas": "clicked" }],
-  [3.3, "sim-jonas", "university-account-reverification", "email", { "acc-paul": "reported", "sim-nina": "clicked", "sim-maya": "reported" }],
-  [0.85, "acc-paul", "university-account-reverification", "email,voice_call", { "sim-maya": "clicked", "sim-leo": "reported", "sim-nina": "clicked", "sim-jonas": "reported" }],
+  [12.2, "sim-maya", "tuition-credit", "email", { "acc-paul": "reported", "sim-leo": "clicked", "sim-nina": "reported" }],
+  [9.1, "sim-leo", "university-account-reverification", "email", { "acc-paul": "clicked", "sim-maya": "reported" }],
+  [6.4, "sim-nina", "tuition-credit", "email,voice_call", { "acc-paul": "reported", "sim-maya": "clicked", "sim-leo": "reported" }],
+  [3.3, "sim-leo", "university-account-reverification", "email", { "acc-paul": "reported", "sim-nina": "clicked", "sim-maya": "reported" }],
+  [0.85, "acc-paul", "university-account-reverification", "email,voice_call", { "sim-maya": "clicked", "sim-leo": "reported", "sim-nina": "clicked" }],
 ];
 
 const REMOVE = [

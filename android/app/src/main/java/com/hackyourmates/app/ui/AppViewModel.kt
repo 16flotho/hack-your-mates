@@ -27,6 +27,7 @@ import com.hackyourmates.app.data.UserProfile
 import com.hackyourmates.app.data.VideoConsentRequest
 import kotlinx.coroutines.async
 import com.hackyourmates.app.calls.PushRegistration
+import com.hackyourmates.app.calls.CallMedia
 import com.hackyourmates.app.calls.IncomingCalls
 import java.io.File
 import kotlinx.coroutines.Job
@@ -54,6 +55,8 @@ data class IncomingCallUiState(
     val phase: IncomingCallUiPhase = IncomingCallUiPhase.RINGING,
     val waveformLevel: Float = 0f,
     val videoFilePath: String? = null,
+    /** False while the answered call is still "connecting"; the timer starts once true. */
+    val connected: Boolean = false,
     val error: String? = null,
 )
 
@@ -87,6 +90,8 @@ data class AppUiState(
     val isUploadingAvatar: Boolean = false,
     val interviewQuestions: List<InterviewQuestion> = emptyList(),
     val currentQuestionIndex: Int = 0,
+    /** All interview questions answered; the voice-clone consent step comes next. */
+    val interviewAnswersDone: Boolean = false,
     val isRecordingAnswer: Boolean = false,
     val recordingSeconds: Int = 0,
     val totalInterviewSeconds: Int = 0,
@@ -416,6 +421,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     isLoading = true,
                     errorMessage = null,
                     currentQuestionIndex = 0,
+                    interviewAnswersDone = false,
                     lastTranscript = null,
                     totalInterviewSeconds = 0,
                 )
@@ -581,7 +587,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 if (isDone) {
-                    finishInterview(groupId, onAllFinished)
+                    // Voice-clone consent is asked on its own step; it then finishes the interview.
+                    _uiState.update { it.copy(interviewAnswersDone = true) }
                 } else {
                     _uiState.update { it.copy(currentQuestionIndex = nextIndex) }
                     playCurrentQuestionTts()
@@ -854,28 +861,28 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 refreshPractice(groupId)
             }.onFailure { err ->
                 _uiState.update {
-                    it.copy(isLoading = false, errorMessage = err.message ?: "Could not save face video choice.")
+                    it.copy(isLoading = false, errorMessage = err.message ?: "Could not save face photo choice.")
                 }
             }
         }
     }
 
-    fun uploadAvatarVideo(uri: android.net.Uri) {
+    fun uploadAvatarPhoto(uri: android.net.Uri) {
         viewModelScope.launch {
             _uiState.update { it.copy(isUploadingAvatar = true, errorMessage = null, bannerMessage = null) }
             runCatching {
                 val app = getApplication<Application>()
-                val tempFile = java.io.File(app.cacheDir, "avatar_upload_${System.currentTimeMillis()}.mp4")
+                val tempFile = java.io.File(app.cacheDir, "avatar_upload_${System.currentTimeMillis()}.jpg")
                 app.contentResolver.openInputStream(uri)?.use { input ->
                     tempFile.outputStream().use { output -> input.copyTo(output) }
-                } ?: error("Could not read selected video file.")
-                apiClient.uploadAvatarVideo(tempFile)
+                } ?: error("Could not read selected photo.")
+                apiClient.uploadAvatarPhoto(tempFile)
                 tempFile.delete()
             }.onSuccess {
                 _uiState.update {
                     it.copy(
                         isUploadingAvatar = false,
-                        bannerMessage = "Face video saved for group-only video calls.",
+                        bannerMessage = "Face photo saved for group-only video calls.",
                     )
                 }
                 refreshSessionAndTabs()
@@ -883,7 +890,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update {
                     it.copy(
                         isUploadingAvatar = false,
-                        errorMessage = err.message ?: "Unable to upload face video.",
+                        errorMessage = err.message ?: "Unable to upload face photo.",
                     )
                 }
             }
@@ -906,7 +913,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 .onFailure { err ->
                     _uiState.update {
-                        it.copy(isLoading = false, errorMessage = err.message ?: "Unable to delete face video.")
+                        it.copy(isLoading = false, errorMessage = err.message ?: "Unable to delete face photo.")
                     }
                 }
         }
@@ -1014,6 +1021,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         .onSuccess { res ->
                             val call = res.call
                             if (call != null && call.status == "pending" && call.id != lastHandledCallId) {
+                                // Ring only once voice and face media are downloaded, so
+                                // answering plays instantly. A failed fetch retries next poll.
+                                CallMedia.prefetch(apiClient, call) ?: return@onSuccess
+                                if (call.expiresAt <= System.currentTimeMillis()) return@onSuccess
+                                if (_uiState.value.incomingCall != null) return@onSuccess
                                 lastHandledCallId = call.id
                                 _uiState.update {
                                     it.copy(
@@ -1063,110 +1075,74 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun acceptIncomingCall() {
         val current = _uiState.value.incomingCall ?: return
-        IncomingCalls.answer(getApplication(), current.call.id)
+        val callId = current.call.id
+        IncomingCalls.answer(getApplication(), callId)
         audioHelper.stopIncomingRingtone()
         _uiState.update {
-            it.copy(incomingCall = current.copy(phase = IncomingCallUiPhase.PLAYING, error = null))
+            it.copy(incomingCall = current.copy(phase = IncomingCallUiPhase.PLAYING, connected = false, error = null))
+        }
+        fun stillOnCall() = _uiState.value.incomingCall?.call?.id == callId
+        fun endCall(error: String? = null) {
+            IncomingCalls.finish(getApplication(), callId)
+            _uiState.update { state ->
+                val callState = state.incomingCall?.takeIf { it.call.id == callId } ?: return@update state
+                state.copy(
+                    incomingCall = callState.copy(phase = IncomingCallUiPhase.ENDED, waveformLevel = 0f, error = error),
+                )
+            }
         }
         viewModelScope.launch {
-            val answer = runCatching { apiClient.answerCall(current.call.id) }
+            // Media was normally fetched before ringing; only a call answered straight
+            // from a push notification may still need it.
+            val mediaJob = async { CallMedia.cached(callId) ?: CallMedia.prefetch(apiClient, current.call) }
+            val answer = runCatching { apiClient.answerCall(callId) }
             if (answer.isFailure) {
-                IncomingCalls.finish(getApplication(), current.call.id)
-                _uiState.update { state ->
-                    val callState = state.incomingCall ?: return@update state
-                    state.copy(incomingCall = callState.copy(phase = IncomingCallUiPhase.ENDED, error = "This call is no longer available."))
-                }
+                mediaJob.cancel()
+                endCall("This call is no longer available.")
                 return@launch
             }
-            // Fetch the (muted) face video and the cloned voice in parallel so the
-            // voice is not delayed by the larger video download.
-            val videoUrl = current.call.videoUrl
-            val videoDownload = if (current.call.callType == "video" && !videoUrl.isNullOrBlank()) {
-                async {
-                    runCatching {
-                        apiClient.downloadAuthorizedVideo(videoUrl, "call_video_${current.call.id}")
-                    }.getOrNull()
-                }
-            } else {
-                null
+            val media = mediaJob.await()
+            if (!stillOnCall()) return@launch
+            if (media == null) {
+                // Keep the call "connected" briefly, then drop it like a failed line.
+                delay(4500L)
+                endCall("The call could not connect.")
+                return@launch
             }
-            val audioUrl = current.call.audioUrl ?: "/api/calls/${current.call.id}/audio"
-            val audioDownload = async {
-                runCatching { apiClient.downloadAuthorizedAudio(audioUrl, "call_${current.call.id}") }
+            // A real call takes a moment to connect before the caller is heard.
+            delay(CONNECT_DELAY_MS)
+            if (!stillOnCall()) return@launch
+            _uiState.update { state ->
+                val callState = state.incomingCall?.takeIf { it.call.id == callId } ?: return@update state
+                state.copy(
+                    incomingCall = callState.copy(connected = true, videoFilePath = media.video?.absolutePath),
+                )
             }
-            val videoFile = videoDownload?.await()
-            if (videoFile != null) {
-                _uiState.update { state ->
-                    val callState = state.incomingCall?.takeIf { it.call.id == current.call.id }
-                        ?: return@update state
-                    state.copy(incomingCall = callState.copy(videoFilePath = videoFile.absolutePath))
-                }
-            }
-            val audioResult = audioDownload.await()
-            // The user may have hung up while the media was downloading.
-            if (_uiState.value.incomingCall?.call?.id != current.call.id) return@launch
-            audioResult.onSuccess { file ->
-                audioHelper.playAudioFile(
-                    file = file,
-                    scope = viewModelScope,
-                    onAmplitude = { level ->
-                        _uiState.update { state ->
-                            val callState = state.incomingCall ?: return@update state
-                            state.copy(incomingCall = callState.copy(waveformLevel = level))
-                        }
-                    },
-                    onCompleted = {
-                        IncomingCalls.finish(getApplication(), current.call.id)
-                        viewModelScope.launch {
+            audioHelper.playAudioFile(
+                file = media.audio,
+                scope = viewModelScope,
+                onAmplitude = { level ->
+                    _uiState.update { state ->
+                        val callState = state.incomingCall ?: return@update state
+                        state.copy(incomingCall = callState.copy(waveformLevel = level))
+                    }
+                },
+                onCompleted = {
+                    IncomingCalls.finish(getApplication(), callId)
+                    viewModelScope.launch {
                         // A short silence before the line drops, like a real caller hanging up.
                         delay(1200L)
-                        _uiState.update { state ->
-                            val callState = state.incomingCall ?: return@update state
-                            state.copy(
-                                incomingCall = callState.copy(
-                                    phase = IncomingCallUiPhase.ENDED,
-                                    waveformLevel = 0f,
-                                ),
-                            )
-                        }
-                        }
-                    },
-                    onError = { msg ->
-                        IncomingCalls.finish(getApplication(), current.call.id)
-                        _uiState.update { state ->
-                            val callState = state.incomingCall ?: return@update state
-                            state.copy(
-                                incomingCall = callState.copy(
-                                    phase = IncomingCallUiPhase.ENDED,
-                                    error = msg,
-                                ),
-                            )
-                        }
-                    },
-                )
-            }.onFailure { err ->
-                IncomingCalls.finish(getApplication(), current.call.id)
-                // Keep the call "connected" briefly, then end it if audio could not be loaded
-                _uiState.update { state ->
-                    val callState = state.incomingCall ?: return@update state
-                    state.copy(
-                        incomingCall = callState.copy(
-                            phase = IncomingCallUiPhase.PLAYING,
-                            error = err.message,
-                        ),
-                    )
-                }
-                delay(4500L)
-                _uiState.update { state ->
-                    val callState = state.incomingCall ?: return@update state
-                    state.copy(incomingCall = callState.copy(phase = IncomingCallUiPhase.ENDED))
-                }
-            }
+                        endCall()
+                    }
+                },
+                onError = { msg -> endCall(msg) },
+            )
         }
     }
 
     fun declineIncomingCall() {
         val current = _uiState.value.incomingCall ?: return
+        CallMedia.release(current.call.id)
         IncomingCalls.finish(getApplication(), current.call.id)
         audioHelper.stopIncomingRingtone()
         audioHelper.stopPlayback()
@@ -1177,7 +1153,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun dismissEndedCall() {
-        _uiState.value.incomingCall?.let { IncomingCalls.finish(getApplication(), it.call.id) }
+        _uiState.value.incomingCall?.let {
+            IncomingCalls.finish(getApplication(), it.call.id)
+            CallMedia.release(it.call.id)
+        }
         audioHelper.stopIncomingRingtone()
         audioHelper.stopPlayback()
         _uiState.update { it.copy(incomingCall = null) }
@@ -1285,5 +1264,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     companion object {
         private const val TAG = "AppViewModel"
+        /** Silence between answering and the caller being heard, like a real line connecting. */
+        private const val CONNECT_DELAY_MS = 1200L
     }
 }

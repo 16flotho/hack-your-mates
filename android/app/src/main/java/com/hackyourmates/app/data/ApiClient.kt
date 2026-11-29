@@ -151,13 +151,13 @@ class ApiClient(
                 .build(),
         )
 
-    suspend fun uploadAvatarVideo(videoFile: File): AvatarUploadResponse = withContext(Dispatchers.IO) {
+    suspend fun uploadAvatarPhoto(photoFile: File): AvatarUploadResponse = withContext(Dispatchers.IO) {
         val multipart = MultipartBody.Builder()
             .setType(MultipartBody.FORM)
             .addFormDataPart(
-                "video",
-                videoFile.name,
-                videoFile.asRequestBody("video/mp4".toMediaType()),
+                "photo",
+                photoFile.name,
+                photoFile.asRequestBody("image/jpeg".toMediaType()),
             )
             .build()
         val request = Request.Builder()

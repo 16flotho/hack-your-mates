@@ -244,7 +244,7 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
     };
     expect(invite.ownerName).toBe("Jonas");
     expect(invite.groupName).toBe("Uni crew");
-    expect(invite.memberCount).toBe(5); // Paul + 4 simulated friends
+    expect(invite.memberCount).toBe(4); // Jonas + 3 simulated friends
 
     // Sam joins without password
     const joinRes = await req(env, "/api/join/UNICREW", {
@@ -679,7 +679,7 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
       }>;
     };
     expect(launchData.callCreatedCount).toBe(1);
-    expect(launchData.recipients).toHaveLength(5);
+    expect(launchData.recipients).toHaveLength(4);
     const paulRecipient = launchData.recipients.find((r) => r.name === "Jonas")!;
     expect(paulRecipient.deliveryStatus).toBe("local_simulated");
     expect(paulRecipient.callStatus).toBe("pending");
@@ -706,10 +706,10 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
       pendingCount: number;
       headline: string;
     };
-    expect(live0.totalCount).toBe(5);
+    expect(live0.totalCount).toBe(4);
     expect(live0.fellCount).toBe(0);
-    expect(live0.pendingCount).toBe(5);
-    expect(live0.headline).toBe("0 of 5 friends fell for it");
+    expect(live0.pendingCount).toBe(4);
+    expect(live0.headline).toBe("0 of 4 friends fell for it");
 
     // Advance +6 seconds -> Maya falls
     vi.advanceTimersByTime(6_000);
@@ -718,7 +718,7 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
     ).json()) as typeof live0;
     expect(live6s.fellCount).toBe(1);
     expect(live6s.spottedCount).toBe(0);
-    expect(live6s.headline).toBe("1 of 5 friends fell for it");
+    expect(live6s.headline).toBe("1 of 4 friends fell for it");
 
     // Advance +4 more seconds (+10s total) -> Leo reports
     vi.advanceTimersByTime(4_000);
@@ -727,7 +727,7 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
     ).json()) as typeof live0;
     expect(live10s.fellCount).toBe(1);
     expect(live10s.spottedCount).toBe(1);
-    expect(live10s.pendingCount).toBe(3);
+    expect(live10s.pendingCount).toBe(2);
 
     // 7. Flow 7: Paul receives incoming call, streams R2 audio, answers call
     const pendingCallRes = await req(env, "/api/calls/pending", {}, paulToken);
@@ -799,7 +799,7 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
     expect(exerciseGet.redFlags).toHaveLength(3);
     expect(exerciseGet.debrief.cards).toHaveLength(3);
 
-    // Reveal records clicked -> Sam gets +1 launcher point -> live bites is now 2 of 5!
+    // Reveal records clicked -> Sam gets +1 launcher point -> live bites is now 2 of 4!
     const revealRes = await req(
       env,
       `/api/exercise/${paulRecipient.token}/reveal`,
@@ -819,7 +819,7 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
       await req(env, `/api/results/${launchData.exercise.id}/live`, {}, samToken)
     ).json()) as typeof live0;
     expect(liveAfterPaulClick.fellCount).toBe(2);
-    expect(liveAfterPaulClick.headline).toBe("2 of 5 friends fell for it");
+    expect(liveAfterPaulClick.headline).toBe("2 of 4 friends fell for it");
 
     // Debrief red-flag taps
     const normalTap = await req(env, `/api/exercise/${paulRecipient.token}/flag`, {
@@ -909,6 +909,19 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
     expect(timelyReport.outcome).toBe("reported");
     expect(timelyReport.spottingPointAwarded).toBe(true);
 
+    // Reporting the same code again must be rejected and award nothing.
+    const repeatReport = await req(
+      env,
+      "/api/reports",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reportCode: paul2.reportCode }),
+      },
+      paulToken,
+    );
+    expect(repeatReport.status).toBe(409);
+
     // Paul's pending second call can be declined or expired after 60s
     const call2Pending = (await (
       await req(env, "/api/calls/pending", {}, paulToken)
@@ -996,7 +1009,7 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
     const inviteAfterReset = (await (
       await req(env, "/api/invites/UNICREW")
     ).json()) as { memberCount: number };
-    expect(inviteAfterReset.memberCount).toBe(5);
+    expect(inviteAfterReset.memberCount).toBe(4);
   });
 
   it("restores only seeded accounts and the default group", async () => {
@@ -1015,7 +1028,7 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
     expect(response.status).toBe(200);
     const accounts = await db.prepare("SELECT email FROM accounts ORDER BY email").all<{ email: string }>();
     expect(accounts.results.map((account) => account.email)).toEqual([
-      "jonas@sim.hackyourmates.local", "jonashitter@gmail.com", "leo@sim.hackyourmates.local",
+      "jonashitter@gmail.com", "leo@sim.hackyourmates.local",
       "maya@sim.hackyourmates.local", "nina@sim.hackyourmates.local",
     ]);
     const groups = await db.prepare("SELECT invite_code FROM groups").all<{ invite_code: string }>();
@@ -1423,9 +1436,9 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
     // Paul uploads face video sample
     const avatarForm = new FormData();
     avatarForm.append(
-      "video",
-      new Blob([new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112])], { type: "video/mp4" }),
-      "face.mp4",
+      "photo",
+      new Blob([new Uint8Array([255, 216, 255, 224])], { type: "image/jpeg" }),
+      "face.jpg",
     );
     const avatarRes = await req(
       env,
@@ -1483,7 +1496,7 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
 
     const videoStreamRes = await req(env, pendingJson.call!.videoUrl!, {}, samAuth.token);
     expect(videoStreamRes.status).toBe(200);
-    expect(videoStreamRes.headers.get("Content-Type")).toContain("video/mp4");
+    expect(videoStreamRes.headers.get("Content-Type")).toContain("image/jpeg");
 
     // Paul deletes avatar clone and revokes video consent
     const delRes = await req(env, "/api/avatar", { method: "DELETE" }, paulAuth.token);
@@ -1617,7 +1630,7 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
         voiceConsent: false,
       }, target.token);
       const form = new FormData();
-      form.append("video", new Blob([new Uint8Array([1, 2, 3])], { type: "video/mp4" }), "face.mp4");
+      form.append("photo", new Blob([new Uint8Array([1, 2, 3])], { type: "image/jpeg" }), "face.jpg");
       await req(env, "/api/onboarding/avatar", { method: "POST", body: form }, launcher.token);
       const me = (await (await req(env, "/api/me", {}, target.token)).json()) as { id: string };
       const launcherMe = (await (await req(env, "/api/me", {}, launcher.token)).json()) as { id: string };

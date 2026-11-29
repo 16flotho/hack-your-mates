@@ -225,6 +225,7 @@ data class LearningModule(
 @Serializable
 data class LessonQuestion(
     val id: String = "",
+    /** "choice" = single choice, "spot" = multiple choice, "text" = free-text field. */
     val kind: String = "choice",
     val prompt: String = "",
     val sceneHeader: String? = null,
@@ -232,6 +233,24 @@ data class LessonQuestion(
     val options: List<String> = emptyList(),
     val answers: List<Int> = emptyList(),
     val explanation: String = "",
+    val acceptedAnswers: List<String> = emptyList(),
+    val placeholder: String? = null,
+    val explainer: LessonExplainer? = null,
+)
+
+@Serializable
+data class LessonExplainerStep(
+    val caption: String = "",
+    val highlight: String? = null,
+)
+
+/** The "learn why" part shown after a wrong answer. */
+@Serializable
+data class LessonExplainer(
+    val title: String = "",
+    val steps: List<LessonExplainerStep> = emptyList(),
+    val text: List<String> = emptyList(),
+    val videoUrl: String? = null,
 )
 
 @Serializable
@@ -363,7 +382,7 @@ data class RankRow(
     val launcherPoints: Int = 0,
     val isMe: Boolean = false,
 ) {
-    val displayXp: Int get() = if (xp > 0) xp else totalPoints
+    val displayPoints: Int get() = if (totalPoints > 0) totalPoints else xp / 10
     val displaySpotted: Int get() = if (spottedCount > 0) spottedCount else spottingPoints
 }
 

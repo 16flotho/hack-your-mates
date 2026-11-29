@@ -1086,28 +1086,33 @@ app.post("/api/onboarding/avatar", async (c) => {
 
   const form = await c.req.formData().catch(() => null);
   if (!form) {
-    return c.json({ error: "Multipart form data with a video file is required" }, 400);
+    return c.json({ error: "Multipart form data with a photo is required" }, 400);
   }
 
-  const videoEntry = form.get("video");
+  // Only a photo is used for the face model; no video is requested or accepted.
+  const photoEntry = form.get("photo");
   if (
-    !videoEntry ||
-    typeof videoEntry === "string" ||
-    typeof (videoEntry as File).arrayBuffer !== "function" ||
-    (videoEntry as File).size === 0
+    !photoEntry ||
+    typeof photoEntry === "string" ||
+    typeof (photoEntry as File).arrayBuffer !== "function" ||
+    (photoEntry as File).size === 0
   ) {
-    return c.json({ error: "A non-empty video file is required" }, 400);
+    return c.json({ error: "A non-empty photo is required" }, 400);
   }
-  const videoFile = videoEntry as File;
-  if (videoFile.size > 20 * 1024 * 1024) {
-    return c.json({ error: "Video sample must be under 20 MB" }, 400);
+  const photoFile = photoEntry as File;
+  const mimeType = (photoFile.type || "image/jpeg").toLowerCase();
+  if (!mimeType.startsWith("image/")) {
+    return c.json({ error: "Face sample must be a photo (image file)" }, 400);
+  }
+  if (photoFile.size > 10 * 1024 * 1024) {
+    return c.json({ error: "Photo must be under 10 MB" }, 400);
   }
 
   const now = nowMs();
   const avatarId = generateId();
-  const mimeType = videoFile.type || "video/mp4";
-  const kvKey = `avatar-samples/${auth.account.id}/${avatarId}.mp4`;
-  const bytes = await videoFile.arrayBuffer();
+  const ext = mimeType === "image/png" ? "png" : mimeType === "image/webp" ? "webp" : "jpg";
+  const kvKey = `avatar-samples/${auth.account.id}/${avatarId}.${ext}`;
+  const bytes = await photoFile.arrayBuffer();
 
   await putMedia(c.env.MEDIA_KV, kvKey, bytes, mimeType, {
     accountId: auth.account.id,
@@ -2538,7 +2543,15 @@ app.post("/api/exercises", async (c) => {
         // provider succeeds.
         videoKvKey = avatarClone.sample_kv_key;
         videoStatus = "ready";
-        if (lipSyncProviderConfigured(c.env) && lipSyncAllowedFor(c.env, auth.account.email)) {
+        if (!lipSyncProviderConfigured(c.env)) {
+          console.warn(
+            `[lipsync] call ${callId}: skipped, provider not configured (LIPSYNC_PROVIDER=${c.env.LIPSYNC_PROVIDER ?? "unset"}); using raw face clip`,
+          );
+        } else if (!lipSyncAllowedFor(c.env, auth.account.email)) {
+          console.warn(
+            `[lipsync] call ${callId}: skipped, launcher is not ANAM_OWNER_EMAIL; using raw face clip`,
+          );
+        } else {
           let job: Awaited<ReturnType<typeof createLipSyncJob>> | null = null;
           if (lipSyncNeedsPublicMedia(c.env)) {
             // sync / replicate: the provider downloads the face clip + TTS audio
@@ -2557,6 +2570,10 @@ app.post("/api/exercises", async (c) => {
                 videoUrl: signedVideoUrl,
                 audioUrl: signedAudioUrl,
               });
+            } else {
+              console.warn(
+                `[lipsync] call ${callId}: skipped, missing prerequisite (tts audio=${Boolean(audioR2Key)}, MEDIA_SIGNING_SECRET=${signingSecret !== null}, public base url=${isPubliclyReachableBaseUrl(c.env.APP_BASE_URL)}); using raw face clip`,
+              );
             }
           } else {
             // anam: renders from the script against a pre-created avatar + voice
@@ -2569,6 +2586,8 @@ app.post("/api/exercises", async (c) => {
           if (job?.ok) {
             videoJobId = job.jobId;
             videoStatus = "generating";
+          } else if (job) {
+            console.error(`[lipsync] call ${callId}: job creation failed: ${job.error}; using raw face clip`);
           }
         }
       }
@@ -3081,7 +3100,7 @@ app.get("/api/exercise/:token", async (c) => {
     totalFlags: redFlags.length,
     whyItWorked: debrief.cards,
     nextTimeQuestion: debrief.question,
-    wrapUpMessage: `+1 point for ${row.launcher_name}. Next lesson unlocked: Calls from friends.`,
+    wrapUpMessage: `+1 point for ${row.launcher_name}, because this fake email fooled you. Now you know what to look for.`,
     debrief,
   });
 });
@@ -3247,34 +3266,34 @@ app.post("/api/reports", async (c) => {
     return c.json({ error: "No exercise found for that report code" }, 404);
   }
 
-  if (row.outcome === "clicked") {
-    return c.json({
-      ok: true,
-      status: "clicked",
-      outcome: "clicked",
-      pointsAwarded: 0,
-      spottingPointAwarded: false,
-      message: "You already opened this exercise before reporting it.",
-    });
-  }
-
-  if (row.outcome === "reported") {
-    return c.json({
-      ok: true,
-      status: "reported",
-      outcome: "reported",
-      pointsAwarded: 0,
-      spottingPointAwarded: false,
-      message: "This exercise was already reported.",
-    });
+  if (row.outcome === "clicked" || row.outcome === "reported") {
+    return c.json(
+      {
+        error:
+          row.outcome === "clicked"
+            ? "You already opened this exercise before reporting it."
+            : "This exercise was already reported.",
+        status: row.outcome,
+        outcome: row.outcome,
+        pointsAwarded: 0,
+        spottingPointAwarded: false,
+      },
+      409,
+    );
   }
 
   const now = nowMs();
-  await c.env.DB.prepare(
-    "UPDATE exercise_messages SET outcome = 'reported', reported_at = ? WHERE id = ?",
+  const update = await c.env.DB.prepare(
+    "UPDATE exercise_messages SET outcome = 'reported', reported_at = ? WHERE id = ? AND outcome = 'pending'",
   )
     .bind(now, row.id)
     .run();
+  if (!update.meta?.changes) {
+    return c.json(
+      { error: "This exercise was already handled.", pointsAwarded: 0, spottingPointAwarded: false },
+      409,
+    );
+  }
 
   const awarded = row.is_test_run === 0;
   return c.json({
