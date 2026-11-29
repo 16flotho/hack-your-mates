@@ -926,6 +926,107 @@ app.get("/api/me", async (c) => {
 // Onboarding: Consent, Voice Delete, Interview, TTS
 // ============================================================================
 
+type VoiceCloneStartResult = {
+  status: string;
+  voiceId: string | null;
+  error?: string;
+};
+
+type BackgroundCtx = { waitUntil(promise: Promise<unknown>): void };
+
+function executionCtxOrNull(c: { executionCtx: BackgroundCtx }): BackgroundCtx | null {
+  try {
+    return c.executionCtx;
+  } catch {
+    return null;
+  }
+}
+
+// Builds an ElevenLabs clone from the recorded interview answers. Callers must
+// check voice consent first. Runs in the background when an execution context
+// exists (status "cloning"), otherwise inline.
+async function startVoiceCloneFromInterview(
+  env: Env,
+  execCtx: BackgroundCtx | null,
+  account: { id: string; name: string },
+  answersJson: string,
+  now: number,
+): Promise<VoiceCloneStartResult> {
+  const answers = safeJsonParse<InterviewAnswerItem[]>(answersJson, []);
+  const samples: AudioSampleInput[] = [];
+
+  for (const ans of answers) {
+    if (!ans.audioR2Key) continue;
+    const obj = await getMedia(env.MEDIA_KV, ans.audioR2Key);
+    if (!obj) continue;
+    const bytes = obj.data;
+    if (bytes.byteLength === 0) continue;
+    const mimeType = ans.mimeType || obj.contentType || "audio/webm";
+    const ext = parseMimeExtension(mimeType, ans.audioR2Key);
+    samples.push({
+      bytes,
+      filename: `q${ans.questionIndex}.${ext}`,
+      mimeType,
+    });
+  }
+
+  if (samples.length === 0) {
+    return { status: "no_audio_samples", voiceId: null };
+  }
+
+  const cloneId = generateId();
+  await env.DB.prepare(
+    `INSERT INTO voice_clones (id, account_id, provider, voice_id, status, created_at, deleted_at)
+     VALUES (?, ?, 'elevenlabs', '', 'cloning', ?, NULL)`,
+  )
+    .bind(cloneId, account.id, now)
+    .run();
+
+  const runCloneTask = async (): Promise<VoiceCloneStartResult> => {
+    const cloned = await createInstantVoiceClone(
+      env.ELEVENLABS_API_KEY,
+      `HackYourMates - ${account.name}`,
+      samples,
+    );
+    if (cloned.ok) {
+      const prevClones = await env.DB.prepare(
+        `SELECT id, voice_id FROM voice_clones
+         WHERE account_id = ? AND id != ? AND deleted_at IS NULL`,
+      )
+        .bind(account.id, cloneId)
+        .all<{ id: string; voice_id: string }>();
+
+      await env.DB.prepare(
+        "UPDATE voice_clones SET voice_id = ?, status = 'ready' WHERE id = ?",
+      )
+        .bind(cloned.voice_id, cloneId)
+        .run();
+
+      for (const prev of prevClones.results) {
+        await env.DB.prepare("UPDATE voice_clones SET deleted_at = ? WHERE id = ?")
+          .bind(nowMs(), prev.id)
+          .run();
+        if (prev.voice_id && !prev.voice_id.startsWith("local-")) {
+          await deleteVoice(env.ELEVENLABS_API_KEY, prev.voice_id);
+        }
+      }
+      return { status: "ready", voiceId: cloned.voice_id };
+    }
+    await env.DB.prepare("UPDATE voice_clones SET status = 'failed' WHERE id = ?")
+      .bind(cloneId)
+      .run();
+    return { status: "failed", voiceId: null, error: cloned.error };
+  };
+
+  if (execCtx) {
+    execCtx.waitUntil(
+      runCloneTask().catch((err) => console.error("Background clone failed:", err)),
+    );
+    return { status: "cloning", voiceId: null };
+  }
+  return runCloneTask();
+}
+
 app.post("/api/onboarding/consent", async (c) => {
   const auth = await requireAuth(c);
   if (!auth) {
@@ -971,6 +1072,7 @@ app.post("/api/onboarding/consent", async (c) => {
   const voiceConsent = Boolean(body?.voiceConsent);
   const videoConsent = Boolean(body?.videoConsent);
   const textVersion = body?.textVersion?.trim() || DEFAULT_VOICE_CONSENT_VERSION;
+  let voiceCloneStatus: string | null = null;
 
   await c.env.DB.prepare(
     "UPDATE group_memberships SET exercise_consented_at = ? WHERE account_id = ? AND group_id = ?",
@@ -990,6 +1092,30 @@ app.post("/api/onboarding/consent", async (c) => {
     )
       .bind(generateId(), auth.account.id, groupId, now, textVersion)
       .run();
+
+    // Consent given after the interview: the interview finish skipped cloning,
+    // so build the clone now from the answers already recorded.
+    const existingClone = await getLatestVoiceClone(c.env.DB, auth.account.id);
+    if (!existingClone || (existingClone.status !== "ready" && existingClone.status !== "cloning")) {
+      const interview = await c.env.DB.prepare(
+        `SELECT answers_json FROM interviews
+         WHERE account_id = ? AND group_id = ?
+         ORDER BY created_at DESC LIMIT 1`,
+      )
+        .bind(auth.account.id, groupId)
+        .first<{ answers_json: string }>();
+      if (interview) {
+        voiceCloneStatus = (
+          await startVoiceCloneFromInterview(
+            c.env,
+            executionCtxOrNull(c),
+            auth.account,
+            interview.answers_json,
+            now,
+          )
+        ).status;
+      }
+    }
   } else {
     await c.env.DB.prepare(
       "UPDATE voice_consents SET revoked_at = ? WHERE account_id = ? AND group_id = ? AND revoked_at IS NULL",
@@ -1026,6 +1152,7 @@ app.post("/api/onboarding/consent", async (c) => {
     videoConsent,
     consentedAt: now,
     textVersion,
+    voiceCloneStatus,
   });
 });
 
@@ -1586,102 +1713,15 @@ app.post("/api/onboarding/interview/finish", async (c) => {
 
   // Only create a voice clone if active voice consent exists for this group
   const consent = await hasActiveVoiceConsent(c.env.DB, auth.account.id, groupId);
-  let voiceCloneStatus: {
-    status: string;
-    voiceId: string | null;
-    error?: string;
-  } = { status: "skipped_no_consent", voiceId: null };
-
-  if (consent) {
-    const answers = safeJsonParse<InterviewAnswerItem[]>(interview.answers_json, []);
-    const samples: AudioSampleInput[] = [];
-
-    for (const ans of answers) {
-      if (!ans.audioR2Key) continue;
-      const obj = await getMedia(c.env.MEDIA_KV, ans.audioR2Key);
-      if (!obj) continue;
-      const bytes = obj.data;
-      if (bytes.byteLength === 0) continue;
-      const mimeType = ans.mimeType || obj.contentType || "audio/webm";
-      const ext = parseMimeExtension(mimeType, ans.audioR2Key);
-      samples.push({
-        bytes,
-        filename: `q${ans.questionIndex}.${ext}`,
-        mimeType,
-      });
-    }
-
-    if (samples.length === 0) {
-      voiceCloneStatus = { status: "no_audio_samples", voiceId: null };
-    } else {
-      const cloneId = generateId();
-      await c.env.DB.prepare(
-        `INSERT INTO voice_clones (id, account_id, provider, voice_id, status, created_at, deleted_at)
-         VALUES (?, ?, 'elevenlabs', '', 'cloning', ?, NULL)`,
+  const voiceCloneStatus: VoiceCloneStartResult = consent
+    ? await startVoiceCloneFromInterview(
+        c.env,
+        executionCtxOrNull(c),
+        auth.account,
+        interview.answers_json,
+        now,
       )
-        .bind(cloneId, auth.account.id, now)
-        .run();
-
-      const runCloneTask = async (): Promise<{
-        status: string;
-        voiceId: string | null;
-        error?: string;
-      }> => {
-        const cloned = await createInstantVoiceClone(
-          c.env.ELEVENLABS_API_KEY,
-          `HackYourMates - ${auth.account.name}`,
-          samples,
-        );
-        if (cloned.ok) {
-          const prevClones = await c.env.DB.prepare(
-            `SELECT id, voice_id FROM voice_clones
-             WHERE account_id = ? AND id != ? AND deleted_at IS NULL`,
-          )
-            .bind(auth.account.id, cloneId)
-            .all<{ id: string; voice_id: string }>();
-
-          await c.env.DB.prepare(
-            "UPDATE voice_clones SET voice_id = ?, status = 'ready' WHERE id = ?",
-          )
-            .bind(cloned.voice_id, cloneId)
-            .run();
-
-          for (const prev of prevClones.results) {
-            await c.env.DB.prepare(
-              "UPDATE voice_clones SET deleted_at = ? WHERE id = ?",
-            )
-              .bind(nowMs(), prev.id)
-              .run();
-            if (prev.voice_id && !prev.voice_id.startsWith("local-")) {
-              await deleteVoice(c.env.ELEVENLABS_API_KEY, prev.voice_id);
-            }
-          }
-          return { status: "ready", voiceId: cloned.voice_id };
-        }
-        await c.env.DB.prepare(
-          "UPDATE voice_clones SET status = 'failed' WHERE id = ?",
-        )
-          .bind(cloneId)
-          .run();
-        return { status: "failed", voiceId: null, error: cloned.error };
-      };
-
-      const execCtx = (() => {
-        try {
-          return c.executionCtx;
-        } catch {
-          return null;
-        }
-      })();
-
-      if (execCtx) {
-        execCtx.waitUntil(runCloneTask().catch((err) => console.error("Background clone failed:", err)));
-        voiceCloneStatus = { status: "cloning", voiceId: null };
-      } else {
-        voiceCloneStatus = await runCloneTask();
-      }
-    }
-  }
+    : { status: "skipped_no_consent", voiceId: null };
 
   return c.json({
     ok: true,

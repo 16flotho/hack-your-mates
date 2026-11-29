@@ -476,6 +476,13 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
       samToken,
     );
     expect(grantConsent.status).toBe(200);
+    // Consent given after the interview clones from the answers already recorded.
+    const grantData = (await grantConsent.json()) as { voiceCloneStatus: string | null };
+    expect(grantData.voiceCloneStatus).toBe("ready");
+    const lateClone = await env.DB.prepare(
+      "SELECT status, voice_id FROM voice_clones WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT 1",
+    ).first<{ status: string; voice_id: string }>();
+    expect(lateClone).toEqual({ status: "ready", voice_id: "cloned-sam-voice-123" });
 
     const finishWithConsent = await req(
       env,
