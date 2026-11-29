@@ -123,8 +123,8 @@ fun MainTabsScreen(
     onOpenLesson: (String) -> Unit,
     onOpenAttack: (groupId: String) -> Unit,
     onSwitchGroup: (String) -> Unit,
-    onCreateGroup: (name: String, desc: String) -> Unit,
-    onJoinGroupByCode: (code: String) -> Unit,
+    onCreateGroup: (name: String, desc: String, context: String) -> Unit,
+    onJoinGroupByCode: (code: String, context: String) -> Unit,
     onOptInExercises: (groupId: String) -> Unit,
     onOpenBites: (exerciseId: String) -> Unit,
     onSubmitReportCode: (String) -> Unit,
@@ -156,10 +156,7 @@ fun MainTabsScreen(
                         uiState = uiState,
                         onOpenLesson = onOpenLesson,
                         onRetryLearn = { onSelectTab(MainTab.LEARN) },
-                        onOpenAttack = {
-                            val gid = uiState.activeGroupId ?: uiState.practiceData?.activeGroup?.id ?: ""
-                            onOpenAttack(gid)
-                        },
+                        onOpenPractice = { onSelectTab(MainTab.PRACTICE) },
                         onClearUnlockBanner = onClearUnlockBanner,
                     )
 
@@ -250,12 +247,12 @@ fun MainTabsScreen(
 
     if (showNewGroupDialog) {
         NewOrJoinGroupDialog(
-            onCreateGroup = { name, desc ->
-                onCreateGroup(name, desc)
+            onCreateGroup = { name, desc, context ->
+                onCreateGroup(name, desc, context)
                 showNewGroupDialog = false
             },
-            onJoinGroup = { code ->
-                onJoinGroupByCode(code)
+            onJoinGroup = { code, context ->
+                onJoinGroupByCode(code, context)
                 showNewGroupDialog = false
             },
             onDismiss = { showNewGroupDialog = false },
@@ -321,7 +318,7 @@ private fun LearnTabContent(
     uiState: AppUiState,
     onOpenLesson: (String) -> Unit,
     onRetryLearn: () -> Unit,
-    onOpenAttack: () -> Unit,
+    onOpenPractice: () -> Unit,
     onClearUnlockBanner: () -> Unit,
 ) {
     val learn = uiState.learnData
@@ -406,7 +403,7 @@ private fun LearnTabContent(
         // Navy BriefingPanel
         val nextModule = demoModules.firstOrNull { !it.locked && it.status != "secured" }
         val ctaText = when {
-            nextModule?.kind == "mission" -> "Launch hack"
+            nextModule?.kind == "mission" -> "Open practice"
             nextModule != null -> "Continue: ${nextModule.code}"
             else -> "Review training"
         }
@@ -418,7 +415,7 @@ private fun LearnTabContent(
             shieldPercent = shieldPercent,
             onCtaClick = {
                 if (nextModule?.kind == "mission") {
-                    onOpenAttack()
+                    onOpenPractice()
                 } else {
                     val slug = nextModule?.slug ?: demoModules.firstOrNull()?.slug
                     if (slug != null) onOpenLesson(slug)
@@ -460,7 +457,7 @@ private fun LearnTabContent(
             CollapsibleChapterSection(
                 chapter = gatedChapter,
                 onOpenLesson = onOpenLesson,
-                onOpenAttack = onOpenAttack,
+                onOpenPractice = onOpenPractice,
                 animateUnlock = uiState.justUnlockedMission,
             )
         }
@@ -653,8 +650,8 @@ private fun ModuleGridCard(
 
         val (statusText, statusColor) = when {
             module.locked -> "LOCKED" to Muted
-            isSecured -> "SECURED" to Teal
-            isMission -> "LAUNCH HACK" to Coral
+            isSecured -> (if (isMission) "DONE" else "SECURED") to Teal
+            isMission -> "OPEN PRACTICE" to Coral
             else -> "START" to Coral
         }
         Row(
@@ -675,7 +672,7 @@ private fun ModuleGridCard(
 private fun CollapsibleChapterSection(
     chapter: LearningChapter,
     onOpenLesson: (String) -> Unit,
-    onOpenAttack: () -> Unit,
+    onOpenPractice: () -> Unit,
     animateUnlock: Boolean = false,
 ) {
     var expanded by remember { mutableStateOf(chapter.number == 1) }
@@ -741,7 +738,7 @@ private fun CollapsibleChapterSection(
                                 animateUnlock = animateUnlock && module.kind == "mission" && !module.locked,
                                 onClick = {
                                     if (!module.locked) {
-                                        if (module.kind == "mission") onOpenAttack() else onOpenLesson(module.slug)
+                                        if (module.kind == "mission") onOpenPractice() else onOpenLesson(module.slug)
                                     }
                                 },
                                 modifier = Modifier.weight(1f).fillMaxHeight(),
@@ -1506,22 +1503,30 @@ private fun AccountSettingsDialog(
 
 @Composable
 private fun NewOrJoinGroupDialog(
-    onCreateGroup: (String, String) -> Unit,
-    onJoinGroup: (String) -> Unit,
+    onCreateGroup: (String, String, String) -> Unit,
+    onJoinGroup: (String, String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var groupName by remember { mutableStateOf("") }
     var groupDesc by remember { mutableStateOf("") }
     var joinCode by remember { mutableStateOf("") }
+    var personalContext by remember { mutableStateOf("") }
+    var contextStep by remember { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = White,
         title = {
-            Text("Create or join a group", color = Navy, fontWeight = FontWeight.ExtraBold)
+            Text(if (contextStep.isEmpty()) "Create or join a group" else "Your place in the group", color = Navy, fontWeight = FontWeight.ExtraBold)
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (contextStep.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Tell us your role or why you are joining. This helps tailor practice messages for you.", color = Muted)
+                    SecurityTextField(value = personalContext, onValueChange = { personalContext = it.take(500) }, label = "Your role or connection", placeholder = "e.g. grandma, student, colleague or friend", singleLine = false)
+                    SecurityButton(text = if (contextStep == "create") "Create group" else "Join group", onClick = { if (contextStep == "create") onCreateGroup(groupName, groupDesc, personalContext) else onJoinGroup(joinCode, personalContext) }, enabled = personalContext.isNotBlank(), modifier = Modifier.fillMaxWidth())
+                }
+            } else Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 SecurityTextField(
                     value = groupName,
                     onValueChange = { groupName = it },
@@ -1562,7 +1567,7 @@ private fun NewOrJoinGroupDialog(
                 }
                 SecurityButton(
                     text = "Create group",
-                    onClick = { onCreateGroup(groupName, groupDesc) },
+                    onClick = { contextStep = "create" },
                     enabled = groupName.isNotBlank(),
                     compact = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -1577,7 +1582,7 @@ private fun NewOrJoinGroupDialog(
                 )
                 SecurityButton(
                     text = "Join group",
-                    onClick = { onJoinGroup(joinCode) },
+                    onClick = { if (joinCode.trim().equals("UNICREW", ignoreCase = true)) onJoinGroup(joinCode, "") else contextStep = "join" },
                     enabled = joinCode.isNotBlank(),
                     variant = SecurityButtonVariant.Secondary,
                     compact = true,

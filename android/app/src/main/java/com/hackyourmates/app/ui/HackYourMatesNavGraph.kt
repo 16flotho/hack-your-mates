@@ -153,8 +153,13 @@ fun HackYourMatesAppRoot(
                     onLoadInvite = viewModel::loadInvite,
                     onBack = navigateBackOrHome,
                     onHome = navigateHome,
-                    onSubmitJoin = { name, email, phone, attackOptIn ->
-                        viewModel.submitJoin(code, name, email, phone) { groupId, _, _ ->
+                    onSubmitJoin = { name, email, phone, attackOptIn, context ->
+                        if (uiState.isSignedIn) {
+                            viewModel.joinGroupByCode(code, context) {
+                                val groupId = viewModel.uiState.value.activeGroupId.orEmpty()
+                                viewModel.submitConsent(groupId, attackOptIn, false) { navigateHome() }
+                            }
+                        } else viewModel.submitJoin(code, name, email, phone, context) { groupId, _, _ ->
                             // Save the attack opt-in from the data form, then go to the voice interview.
                             viewModel.submitConsent(groupId, attackOptIn, false) {
                                 navController.navigate(Routes.interview(groupId)) {

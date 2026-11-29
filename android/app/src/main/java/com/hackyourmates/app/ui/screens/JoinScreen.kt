@@ -59,11 +59,12 @@ fun JoinScreen(
     onLoadInvite: (String) -> Unit,
     onBack: () -> Unit,
     onHome: () -> Unit,
-    onSubmitJoin: (name: String, email: String, phone: String?, attackOptIn: Boolean) -> Unit,
+    onSubmitJoin: (name: String, email: String, phone: String?, attackOptIn: Boolean, context: String) -> Unit,
 ) {
     var name by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
+    var personalContext by remember { mutableStateOf("") }
     var attackOptIn by remember { mutableStateOf(false) }
 
     LaunchedEffect(inviteCode) {
@@ -186,6 +187,7 @@ fun JoinScreen(
                             shadowOffset = 4.dp,
                             cornerRadius = 12.dp,
                         ) {
+                            if (!uiState.isSignedIn) {
                             SecurityTextField(
                                 value = name,
                                 onValueChange = { name = it },
@@ -210,6 +212,10 @@ fun JoinScreen(
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                             )
 
+                            }
+                            if (!inviteCode.equals("UNICREW", ignoreCase = true)) {
+                                SecurityTextField(value = personalContext, onValueChange = { personalContext = it.take(500) }, label = "Your role or connection", placeholder = "e.g. grandma, student, colleague or friend", hint = "How do you fit into this group, or why are you joining? Used to tailor your practice.", singleLine = false)
+                            }
                             Spacer(Modifier.height(16.dp))
                             HorizontalDivider(color = Line, thickness = 1.5.dp)
                             Spacer(Modifier.height(10.dp))
@@ -229,10 +235,10 @@ fun JoinScreen(
                             )
 
                             Spacer(Modifier.height(16.dp))
-                            val canSubmit = name.isNotBlank() && email.isNotBlank() && !uiState.isLoading
+                            val canSubmit = (uiState.isSignedIn || (name.isNotBlank() && email.isNotBlank())) && (inviteCode.equals("UNICREW", ignoreCase = true) || personalContext.isNotBlank()) && !uiState.isLoading
                             SecurityButton(
                                 text = if (uiState.isLoading) "Joining..." else "Join $groupName",
-                                onClick = { onSubmitJoin(name, email, phone.ifBlank { null }, attackOptIn) },
+                                onClick = { onSubmitJoin(name, email, phone.ifBlank { null }, attackOptIn, personalContext) },
                                 enabled = canSubmit,
                                 modifier = Modifier.fillMaxWidth(),
                                 trailingIcon = {

@@ -7,9 +7,11 @@ export interface Env {
   EMAIL_FROM_NAME: string;
   LLM_API_URL: string;
   LLM_MODEL: string;
+  DEEPSEEK_EMAIL_MODEL?: string;
   DEMO_MODE: string;
   ELEVENLABS_API_KEY?: string;
   LLM_API_KEY?: string;
+  DEEPSEEK_API_KEY?: string;
   SYNC_API_KEY?: string;
   MEDIA_SIGNING_SECRET?: string;
   // Lip-sync provider selection and Replicate config (see video.ts).

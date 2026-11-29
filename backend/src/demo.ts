@@ -226,6 +226,14 @@ export async function resetDemoState(
     .prepare("SELECT video_kv_key FROM calls WHERE video_kv_key LIKE 'call-video-cache/%'")
     .all<{ video_kv_key: string }>();
   for (const row of callVideos.results) r2Keys.add(row.video_kv_key);
+  // Demo calls rendered ahead of time.
+  const prepared = await db
+    .prepare("SELECT audio_kv_key, video_kv_key FROM prepared_calls")
+    .all<{ audio_kv_key: string | null; video_kv_key: string | null }>();
+  for (const row of prepared.results) {
+    if (row.audio_kv_key) r2Keys.add(row.audio_kv_key);
+    if (row.video_kv_key) r2Keys.add(row.video_kv_key);
+  }
 
   let deletedAudioObjects = 0;
   for (const key of r2Keys) {
@@ -245,6 +253,7 @@ export async function resetDemoState(
 
   await db.batch([
     db.prepare("DELETE FROM calls"),
+    db.prepare("DELETE FROM prepared_calls"),
     db.prepare("DELETE FROM exercise_messages"),
     db.prepare("DELETE FROM exercises"),
   ]);

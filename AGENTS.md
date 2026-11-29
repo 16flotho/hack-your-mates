@@ -139,6 +139,7 @@ When multiple devices are attached, always pass `-s emulator-5554` or `-s emulat
 - `media.ts` — KV cache helpers (`MEDIA_KV`).
 - `lessons.ts` — Training micro-lesson catalog.
 - `demo.ts` — Demo reset / seed helpers.
+- `prepared-calls.ts` — Pre-renders the Uni crew call to the demo owner (Jonas): once a member has a face photo, ready voice clone and voice + face consent, the script, cloned audio and Anam video are generated in the background (cron, upload/consent/clone triggers, launcher polling) and reused at launch so the call rings immediately. Table `prepared_calls` (migration `0007_prepared_calls.sql`); discarded on face/voice deletion or consent withdrawal.
 - `crypto.ts`, `types.ts` — Auth tokens/hashing & TypeScript environment bindings.
 
 ### Local Development & Testing

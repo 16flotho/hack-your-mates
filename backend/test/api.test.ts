@@ -1,11 +1,13 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import app from "../src/index";
+import app, { resolveAllRenderingVideoCalls } from "../src/index";
+import { refreshPreparedCalls } from "../src/prepared-calls";
 import { sendCallPush } from "../src/push";
 import * as pushModule from "../src/push";
 import * as videoModule from "../src/video";
 import { ensureAnamAvatar } from "../src/anam";
+import { generateEmailCopy } from "../src/llm";
 import type { Env } from "../src/types";
 import { NodeSqliteD1Database } from "./d1-adapter";
 import { InMemoryKVNamespace, MockSendEmail } from "./mocks";
@@ -24,8 +26,10 @@ function createTestEnv(overrides?: Partial<Env>) {
   const pushMigration = readFileSync(resolve(process.cwd(), "migrations/0003_push_devices.sql"), "utf8");
   const videoMigration = readFileSync(resolve(process.cwd(), "migrations/0004_video_calls.sql"), "utf8");
   const anamMigration = readFileSync(resolve(process.cwd(), "migrations/0005_anam_per_user.sql"), "utf8");
+  const preparedMigration = readFileSync(resolve(process.cwd(), "migrations/0007_prepared_calls.sql"), "utf8");
+  const contextMigration = readFileSync(resolve(process.cwd(), "migrations/0008_membership_context.sql"), "utf8");
   const db = new NodeSqliteD1Database(
-    `${MIGRATION_SQL}\n${deliveryMigration}\n${pushMigration}\n${videoMigration}\n${anamMigration}`,
+    `${MIGRATION_SQL}\n${deliveryMigration}\n${pushMigration}\n${videoMigration}\n${anamMigration}\n${preparedMigration}\n${contextMigration}`,
   );
   const kvStore = new InMemoryKVNamespace();
   const mediaKv = kvStore as unknown as KVNamespace;
@@ -306,6 +310,33 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
     }
   });
 
+  it("marks the mission done after a real launch, but not a self-test", async () => {
+    const { env } = createTestEnv();
+    const join = await req(env, "/api/join/UNICREW", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Sam", email: "sam@uni.example" }),
+    });
+    const { token } = await join.json() as { token: string };
+    const mission = async () => {
+      const learn = await (await req(env, "/api/learn", {}, token)).json() as {
+        demoPath: Array<{ slug: string; status: string; locked: boolean }>;
+      };
+      return learn.demoPath.find((item) => item.slug === "msn-02-hack-mates");
+    };
+    const launch = (isTestRun: boolean) => req(env, "/api/exercises", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ channels: ["email"], isTestRun }),
+    }, token);
+
+    expect((await launch(true)).status).toBe(201);
+    expect(await mission()).toMatchObject({ status: "not_started", locked: true });
+    expect((await launch(false)).status).toBe(201);
+    expect(await mission()).toMatchObject({ status: "secured", locked: false });
+    expect(await mission()).toMatchObject({ status: "secured" });
+  });
+
   it("routes only the configured demo recipient to its delivery address", async () => {
     const { env, db, email } = createTestEnv();
     const join = await req(env, "/api/join/UNICREW", {
@@ -331,6 +362,62 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
     }, token);
     expect(selfTest.status).toBe(201);
     expect(email.sentMessages[1]).toMatchObject({ to: "sam@uni.example" });
+  });
+
+  it("generates and sends email copy using the group description", async () => {
+    const { env, db, email } = createTestEnv({ DEEPSEEK_API_KEY: "test-deepseek-key" });
+    const join = await req(env, "/api/join/UNICREW", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Sam", email: "sam@uni.example" }),
+    });
+    const { token } = await join.json() as { token: string };
+    await db.prepare("UPDATE groups SET description = ? WHERE invite_code = ?").bind("TUM university friends", "UNICREW").run();
+    const llm = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(init?.body as string);
+      const result = String(input).endsWith("/v1/tools/search")
+        ? body.query.includes("official website")
+          ? { results: [{ title: "About TUM", url: "https://www.tum.de/", site_icon: "https://cdn.deepseek.com/site-icons/tum.de", content: "TUM campus services" }] }
+          : { results: [{ title: "Campus phishing", snippet: "Beware of fake login requests." }] }
+        : { choices: [{ finish_reason: "stop", message: { content: JSON.stringify(body.messages[0].content.startsWith("Extract")
+          ? { organization: "TUM" }
+          : { senderName: "Campus IT", subject: "Check your account", intro: "Please review your account.", urgency: "Please act within 24 hours.", accentColor: "#0065bd" }) } }] };
+      return new Response(JSON.stringify(result), { status: 200 });
+    });
+    vi.stubGlobal("fetch", llm);
+
+    const launch = await req(env, "/api/exercises", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ channels: ["email"], isTestRun: true }),
+    }, token);
+
+    expect(launch.status).toBe(201);
+    expect(llm).toHaveBeenCalledTimes(4);
+    expect(llm.mock.calls[0]![0]).toBe("https://api.deepseek.com/v1/tools/search");
+    const searchBody = JSON.parse(llm.mock.calls[0]![1]!.body as string);
+    expect(JSON.stringify(searchBody)).not.toContain("TUM university friends");
+    const requestBody = JSON.parse(llm.mock.calls[3]![1]!.body as string);
+    expect(requestBody.messages[0].content).toContain("Group description: TUM university friends");
+    expect(requestBody.messages[0].content).toContain("Beware of fake login requests.");
+    expect(requestBody.messages[0].content).toContain("TUM campus services");
+    expect(llm.mock.calls[3]![0]).toBe("https://api.deepseek.com/chat/completions");
+    expect(requestBody.model).toBe("deepseek-flash");
+    expect(requestBody.response_format).toEqual({ type: "json_object" });
+    expect(requestBody.thinking).toEqual({ type: "disabled" });
+    expect(email.sentMessages[0]).toMatchObject({ subject: "Check your account", to: "sam@uni.example" });
+    expect(email.sentMessages[0]).toMatchObject({ html: expect.stringContaining("https://cdn.deepseek.com/site-icons/tum.de") });
+  });
+
+  it("does not generate email copy if web research fails", async () => {
+    const llm = vi.fn(async () => new Response("unavailable", { status: 503 }));
+    vi.stubGlobal("fetch", llm);
+    const result = await generateEmailCopy(
+      { apiKey: "test-deepseek-key" },
+      { scenario: "university-account-reverification", groupDescription: "University friends" },
+    );
+    expect(result).toBeNull();
+    expect(llm).toHaveBeenCalledOnce();
   });
 
   it("uses the default voice for calls without voice-cloning consent", async () => {
@@ -1160,7 +1247,7 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
   });
 
   it("Android DTO compatibility: /api/me, /api/groups, /api/groups/join, textAnswer, targetIds, regionId, code", async () => {
-    const { env } = createTestEnv();
+    const { env, db } = createTestEnv();
 
     const { token: paulToken } = (await (
       await req(env, "/api/auth/login", {
@@ -1177,7 +1264,7 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: "Lab Mates", description: "Security lab" }),
+        body: JSON.stringify({ name: "Lab Mates", description: "Security lab", personalContext: "lab supervisor" }),
       },
       paulToken,
     );
@@ -1206,13 +1293,16 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ inviteCode: createdGroup.inviteCode }),
+        body: JSON.stringify({ inviteCode: createdGroup.inviteCode, personalContext: "research student" }),
       },
       samToken,
     );
     expect(joinLabRes.status).toBe(200);
     const joinedLab = (await joinLabRes.json()) as { id: string; name: string };
     expect(joinedLab.id).toBe(createdGroup.id);
+
+    const contexts = await db.prepare("SELECT personal_context FROM group_memberships WHERE group_id = ? ORDER BY personal_context").bind(createdGroup.id).all<{ personal_context: string }>();
+    expect(contexts.results.map((row) => row.personal_context)).toEqual(["lab supervisor", "research student"]);
 
     const meRes = await req(env, "/api/me", {}, samToken);
     expect(meRes.status).toBe(200);
@@ -1840,6 +1930,93 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
       // Deleting the face also deletes it at Anam.
       await req(t.env, "/api/avatar", { method: "DELETE" }, t.launcher.token);
       expect(anamRequests).toContain("delete avatar");
+    });
+
+    it("pre-renders the call to the demo owner and rings it at once on launch", async () => {
+      const t = await setup();
+      await t.consent(true, true);
+      const push = vi.spyOn(pushModule, "sendCallPush").mockResolvedValue(undefined);
+      const render = vi
+        .spyOn(videoModule, "createLipSyncJob")
+        .mockResolvedValue({ ok: true, jobId: "prep-job", status: "PENDING" });
+      vi.spyOn(videoModule, "getLipSyncJobStatus").mockResolvedValue({
+        ok: true,
+        status: "COMPLETED",
+        outputUrl: "https://render.example/v.mp4",
+      });
+      vi.spyOn(videoModule, "downloadVideoAsset").mockResolvedValue({
+        ok: true,
+        video: new Uint8Array([9]).buffer,
+        contentType: "video/mp4",
+      });
+
+      // The scheduled job prepares script, audio and video for the demo owner only.
+      await refreshPreparedCalls(t.env, null);
+      const prepared = await t.env.DB.prepare(
+        "SELECT pc.status, pc.video_kv_key, pc.script, a.email FROM prepared_calls pc JOIN accounts a ON a.id = pc.recipient_id",
+      ).all<{ status: string; video_kv_key: string | null; script: string; email: string }>();
+      expect(prepared.results).toHaveLength(1);
+      expect(prepared.results[0]).toMatchObject({ status: "ready", email: "jonashitter@gmail.com" });
+      expect(prepared.results[0]!.video_kv_key).toMatch(/^call-video-cache\/prepared-/);
+      expect(render).toHaveBeenCalledTimes(1);
+
+      const jonas = await t.env.DB.prepare("SELECT id FROM accounts WHERE email = 'jonashitter@gmail.com'")
+        .first<{ id: string }>();
+      const res = await req(t.env, "/api/exercises", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ groupId: t.launcher.groupId, channels: ["email", "video_call"], targetIds: [jonas!.id] }),
+      }, t.launcher.token);
+      expect(res.status).toBe(201);
+      // No new render: the prepared video is used and the call rings right away.
+      expect(render).toHaveBeenCalledTimes(1);
+      expect(push).toHaveBeenCalledTimes(1);
+      const call = await t.env.DB.prepare(
+        "SELECT script, video_kv_key, video_status FROM calls WHERE recipient_id = ?",
+      )
+        .bind(jonas!.id)
+        .first<{ script: string; video_kv_key: string; video_status: string }>();
+      expect(call).toEqual({
+        script: prepared.results[0]!.script,
+        video_kv_key: prepared.results[0]!.video_kv_key,
+        video_status: "ready",
+      });
+
+      // Withdrawing the voice deletes the prepared call and its media.
+      await req(t.env, "/api/voice", { method: "DELETE" }, t.launcher.token);
+      const left = await t.env.DB.prepare("SELECT COUNT(*) AS n FROM prepared_calls").first<{ n: number }>();
+      expect(left!.n).toBe(0);
+      expect((await t.kvStore.list({ prefix: "call-video-cache/prepared-" })).keys).toHaveLength(0);
+      expect((await t.kvStore.list({ prefix: "prepared-call/" })).keys).toHaveLength(0);
+    });
+
+    it("prepares nothing without face consent", async () => {
+      const t = await setup();
+      await t.consent(true, null);
+      await refreshPreparedCalls(t.env, null);
+      const rows = await t.env.DB.prepare("SELECT COUNT(*) AS n FROM prepared_calls").first<{ n: number }>();
+      expect(rows!.n).toBe(0);
+    });
+
+    it("rings via the scheduled job even when no phone polls", async () => {
+      const t = await setup();
+      await t.consent(true, true);
+      const push = vi.spyOn(pushModule, "sendCallPush").mockResolvedValue(undefined);
+      vi.spyOn(videoModule, "createLipSyncJob").mockResolvedValue({ ok: true, jobId: "job", status: "PENDING" });
+      const status = vi
+        .spyOn(videoModule, "getLipSyncJobStatus")
+        .mockResolvedValue({ ok: true, status: "PROCESSING" });
+      vi.spyOn(videoModule, "downloadVideoAsset").mockResolvedValue({
+        ok: true,
+        video: new Uint8Array([9]).buffer,
+        contentType: "video/mp4",
+      });
+      expect((await t.launch()).status).toBe(201);
+      await resolveAllRenderingVideoCalls(t.env, null);
+      expect(push).not.toHaveBeenCalled();
+      status.mockResolvedValue({ ok: true, status: "COMPLETED", outputUrl: "https://render.example/v.mp4" });
+      await resolveAllRenderingVideoCalls(t.env, null);
+      expect(push).toHaveBeenCalledTimes(1);
     });
 
     it("recovers an avatar whose creation outlived the Worker's background time", async () => {

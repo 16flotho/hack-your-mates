@@ -447,8 +447,9 @@ export function buildLearnPayload(params: {
     params.hasBeenRevealed || params.completedSlugs.has("calls-from-friends");
 
   const demoPath = DEMO_PATH_LESSONS.map((lesson) => {
-    const completed = params.completedSlugs.has(lesson.slug);
-    const locked = lesson.slug === "msn-02-hack-mates" ? !msn02Unlocked : false;
+    const completed = params.completedSlugs.has(lesson.slug) ||
+      (lesson.slug === "msn-02-hack-mates" && params.hasLaunchedExercise);
+    const locked = lesson.slug === "msn-02-hack-mates" ? !msn02Unlocked && !completed : false;
     return {
       ...lesson,
       kind: lesson.isMission ? "mission" : "lesson",

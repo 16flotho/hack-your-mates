@@ -32,6 +32,7 @@ data class JoinRequest(
     val name: String,
     val email: String,
     val phone: String? = null,
+    val personalContext: String = "",
 )
 
 @Serializable
@@ -390,11 +391,13 @@ data class RankRow(
 data class CreateGroupRequest(
     val name: String,
     val description: String = "",
+    val personalContext: String = "",
 )
 
 @Serializable
 data class JoinGroupCodeRequest(
     val inviteCode: String,
+    val personalContext: String = "",
 )
 
 @Serializable

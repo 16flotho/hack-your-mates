@@ -40,11 +40,12 @@ function buildTumHtml(p: {
   ctaLabel: string;
   ctaTargetUrl: string;
   footerText: string;
+  logoUrl?: string;
 }): string {
   const blue = "#0065BD";
   // Table-based wordmark: email clients strip SVG/CSS-heavy logos, so the TUM block letters are built from a table.
   const logo = `<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-      <td style="background:#ffffff;color:${blue};font-family:Arial Black,Arial,Helvetica,sans-serif;font-weight:900;font-size:26px;letter-spacing:3px;padding:6px 12px;line-height:1;">TUM</td>
+      <td style="background:#ffffff;color:${blue};font-family:Arial Black,Arial,Helvetica,sans-serif;font-weight:900;font-size:26px;letter-spacing:3px;padding:6px 12px;line-height:1;">${p.logoUrl ? `<img src="${escapeHtml(p.logoUrl)}" alt="TUM" width="40" height="40" style="display:block;object-fit:contain;"/>` : "TUM"}</td>
       <td style="padding-left:14px;color:#ffffff;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.35;">Technische Universit&auml;t M&uuml;nchen<br/><span style="opacity:.85;">IT-Service &amp; Campus Systems</span></td>
     </tr></table>`;
   return `<!doctype html>
@@ -83,7 +84,7 @@ export function buildExerciseEmail(params: {
   reportCode: string;
   scenario: string;
   /** Optional copy tailored to the group description; replaces the generic subject/intro/urgency. */
-  copy?: { subject: string; intro: string; urgency: string; senderName?: string } | null;
+  copy?: { subject: string; intro: string; urgency: string; senderName?: string; logoUrl?: string; accentColor?: string } | null;
   /** Group description, used to pick institutional branding (e.g. TUM). */
   groupDescription?: string;
 }): BuiltExerciseEmail {
@@ -111,6 +112,8 @@ export function buildExerciseEmail(params: {
     : "Your account and email access will be suspended within 24 hours if verification is not completed.");
   const ctaLabel = isCredit ? "Claim credit" : "Log in to re-verify";
   const footerText = `${fromName} · Reference code: ${params.reportCode}`;
+  const logoUrl = params.copy?.logoUrl && /^https:\/\/cdn\.deepseek\.com\/site-icons\/[a-z0-9.-]+$/i.test(params.copy.logoUrl) ? params.copy.logoUrl : undefined;
+  const accentColor = params.copy?.accentColor && /^#[0-9a-f]{6}$/i.test(params.copy.accentColor) ? params.copy.accentColor : "#0e5f76";
 
   const regions: EmailRegion[] = [
     {
@@ -212,18 +215,19 @@ export function buildExerciseEmail(params: {
   ].join("\n");
 
   const html = isTum
-    ? buildTumHtml({ subject, greeting, introParagraph, urgencyText, ctaLabel, ctaTargetUrl, footerText })
+    ? buildTumHtml({ subject, greeting, introParagraph, urgencyText, ctaLabel, ctaTargetUrl, footerText, logoUrl })
     : `<!doctype html>
 <html lang="en">
 <body style="margin:0;padding:24px;background:#f4f6f5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#17242b;">
   <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #d9e1dd;border-radius:14px;padding:28px;">
+    ${logoUrl ? `<img src="${escapeHtml(logoUrl)}" alt="${escapeHtml(fromName)}" width="48" height="48" style="display:block;object-fit:contain;margin:0 0 12px;"/>` : ""}
     <p style="margin:0 0 8px;font-size:12px;color:#5c6c73;text-transform:uppercase;letter-spacing:0.06em;">${escapeHtml(fromName)}</p>
     <h1 style="margin:0 0 18px;font-size:20px;line-height:1.3;color:#17242b;">${escapeHtml(subject)}</h1>
     <p style="margin:0 0 12px;font-size:15px;line-height:1.5;">${escapeHtml(greeting)}</p>
     <p style="margin:0 0 12px;font-size:15px;line-height:1.5;">${escapeHtml(introParagraph)}</p>
     <p style="margin:0 0 22px;font-size:15px;line-height:1.5;font-weight:600;color:#9b2c2c;">${escapeHtml(urgencyText)}</p>
     <p style="margin:0 0 24px;">
-      <a href="${escapeHtml(ctaTargetUrl)}" style="display:inline-block;background:#0e5f76;color:#ffffff;text-decoration:none;font-weight:700;padding:12px 22px;border-radius:10px;">${escapeHtml(ctaLabel)}</a>
+      <a href="${escapeHtml(ctaTargetUrl)}" style="display:inline-block;background:${accentColor};color:#ffffff;text-decoration:none;font-weight:700;padding:12px 22px;border-radius:10px;">${escapeHtml(ctaLabel)}</a>
     </p>
     <hr style="border:none;border-top:1px solid #e6ece9;margin:20px 0;" />
     <p style="margin:0;font-size:12px;color:#5c6c73;">${escapeHtml(footerText)}</p>

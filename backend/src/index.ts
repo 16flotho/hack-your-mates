@@ -45,6 +45,13 @@ import {
   type BackgroundCtx,
 } from "./anam";
 import { sendCallPush } from "./push";
+import {
+  discardPreparedCalls,
+  findPreparedCall,
+  preparedCallContextHash,
+  refreshPreparedCalls,
+  refreshPreparedCallsInBackground,
+} from "./prepared-calls";
 import type {
   AccountRow,
   AuthContext,
@@ -751,7 +758,7 @@ app.post("/api/join/:code", async (c) => {
     return c.json({ error: "This invite has expired" }, 404);
   }
 
-  const body = await c.req.json<{ name?: string; email?: string; phone?: string }>().catch(() => null);
+  const body = await c.req.json<{ name?: string; email?: string; phone?: string; personalContext?: string }>().catch(() => null);
   const name = body?.name?.trim() ?? "";
   const email = normalizeEmail(body?.email ?? "");
   const phone = body?.phone?.trim() || null;
@@ -780,9 +787,9 @@ app.post("/api/join/:code", async (c) => {
        VALUES (?, ?, ?, ?, ?, 0, ?)`,
     ).bind(accountId, name, email, phone, unusablePasswordHash(), now),
     c.env.DB.prepare(
-      `INSERT INTO group_memberships (account_id, group_id, joined_at, exercise_consented_at)
-       VALUES (?, ?, ?, NULL)`,
-    ).bind(accountId, group.id, now),
+      `INSERT INTO group_memberships (account_id, group_id, joined_at, exercise_consented_at, personal_context)
+       VALUES (?, ?, ?, NULL, ?)`,
+    ).bind(accountId, group.id, now, body?.personalContext?.trim().slice(0, 500) ?? ""),
   ]);
 
   const token = await createSession(c.env.DB, accountId);
@@ -1065,6 +1072,8 @@ async function startVoiceCloneFromInterview(
       }
       // Get the voice into Anam early so a first video call waits less.
       if (anamEnabled(env)) await ensureAnamVoice(env, null, account.name, cloneId);
+      // Demo: the voice was the last missing piece; prepare the demo call now.
+      if (execCtx) await refreshPreparedCalls(env, null, account.id);
       return { status: "ready", voiceId: cloned.voice_id };
     }
     await env.DB.prepare("UPDATE voice_clones SET status = 'failed' WHERE id = ?")
@@ -1215,6 +1224,12 @@ app.post("/api/onboarding/consent", async (c) => {
       .run();
   }
 
+  // Withdrawn voice or face consent: drop any call prepared from them.
+  if (!voiceConsent || body?.videoConsent === false) {
+    await discardPreparedCalls(c.env, { launcherId: auth.account.id, groupId });
+  }
+  refreshPreparedCallsInBackground(c.env, executionCtxOrNull(c), auth.account.id);
+
   return c.json({
     ok: true,
     groupId,
@@ -1273,6 +1288,9 @@ app.post("/api/consent/video", async (c) => {
       .run();
   }
 
+  if (!body.videoConsent) await discardPreparedCalls(c.env, { launcherId: auth.account.id, groupId });
+  refreshPreparedCallsInBackground(c.env, executionCtxOrNull(c), auth.account.id);
+
   return c.json({ ok: true, groupId, videoConsent: body.videoConsent, updatedAt: now });
 });
 
@@ -1316,6 +1334,9 @@ app.post("/api/onboarding/avatar", async (c) => {
     accountId: auth.account.id,
   });
 
+  // Calls prepared from the previous face must not outlive it.
+  await discardPreparedCalls(c.env, { launcherId: auth.account.id });
+
   const replaced = await c.env.DB.prepare(
     "SELECT anam_avatar_id FROM avatar_clones WHERE account_id = ? AND deleted_at IS NULL",
   )
@@ -1348,6 +1369,8 @@ app.post("/api/onboarding/avatar", async (c) => {
     if (ctx) ctx.waitUntil(setup().catch((err) => console.error("[anam] setup failed:", err)));
     else await setup();
   }
+  // Demo: start preparing this person's call to the demo owner right away.
+  refreshPreparedCallsInBackground(c.env, executionCtxOrNull(c), auth.account.id);
 
   return c.json({
     ok: true,
@@ -1410,6 +1433,8 @@ app.delete("/api/avatar", async (c) => {
       .run();
   }
 
+  await discardPreparedCalls(c.env, { launcherId: auth.account.id });
+
   return c.json({
     ok: true,
     deleted: true,
@@ -1450,6 +1475,8 @@ app.delete("/api/voice", async (c) => {
       .run();
     deletedClones += 1;
   }
+
+  await discardPreparedCalls(c.env, { launcherId: auth.account.id });
 
   return c.json({
     ok: true,
@@ -2224,7 +2251,7 @@ app.post("/api/groups", async (c) => {
   }
 
   const body = await c.req
-    .json<{ name?: string; description?: string; exerciseConsent?: boolean }>()
+    .json<{ name?: string; description?: string; exerciseConsent?: boolean; personalContext?: string }>()
     .catch(() => null);
   const name = body?.name?.trim() ?? "";
   const description = body?.description?.trim() ?? "";
@@ -2243,9 +2270,9 @@ app.post("/api/groups", async (c) => {
        VALUES (?, ?, ?, ?, ?, ?)`,
     ).bind(groupId, name, description, inviteCode, auth.account.id, now),
     c.env.DB.prepare(
-      `INSERT INTO group_memberships (account_id, group_id, joined_at, exercise_consented_at)
-       VALUES (?, ?, ?, ?)`,
-    ).bind(auth.account.id, groupId, now, consentedAt),
+      `INSERT INTO group_memberships (account_id, group_id, joined_at, exercise_consented_at, personal_context)
+       VALUES (?, ?, ?, ?, ?)`,
+    ).bind(auth.account.id, groupId, now, consentedAt, body?.personalContext?.trim().slice(0, 500) ?? ""),
   ]);
 
   const createdGroup = {
@@ -2276,7 +2303,7 @@ app.post("/api/groups/join", async (c) => {
     return c.json({ error: "Authentication required" }, 401);
   }
 
-  const body = await c.req.json<{ inviteCode?: string }>().catch(() => null);
+  const body = await c.req.json<{ inviteCode?: string; personalContext?: string }>().catch(() => null);
   const code = body?.inviteCode?.trim().toUpperCase() ?? "";
   if (!code) {
     return c.json({ error: "Invite code is required" }, 400);
@@ -2292,11 +2319,11 @@ app.post("/api/groups/join", async (c) => {
   }
 
   await c.env.DB.prepare(
-    `INSERT INTO group_memberships (account_id, group_id, joined_at, exercise_consented_at)
-     VALUES (?, ?, ?, NULL)
+    `INSERT INTO group_memberships (account_id, group_id, joined_at, exercise_consented_at, personal_context)
+     VALUES (?, ?, ?, NULL, ?)
      ON CONFLICT(account_id, group_id) DO NOTHING`,
   )
-    .bind(auth.account.id, group.id, nowMs())
+    .bind(auth.account.id, group.id, nowMs(), body?.personalContext?.trim().slice(0, 500) ?? "")
     .run();
 
   const joinedGroup = {
@@ -2445,6 +2472,7 @@ app.post("/api/exercises", async (c) => {
     name: string;
     email: string;
     is_simulated: number;
+    personal_context: string;
   };
   let targets: TargetAccount[] = [];
 
@@ -2455,11 +2483,12 @@ app.post("/api/exercises", async (c) => {
         name: auth.account.name,
         email: auth.account.email,
         is_simulated: 0,
+        personal_context: (await c.env.DB.prepare("SELECT personal_context FROM group_memberships WHERE group_id = ? AND account_id = ?").bind(groupId, auth.account.id).first<{ personal_context: string }>())?.personal_context ?? "",
       },
     ];
   } else {
     const eligibleRes = await c.env.DB.prepare(
-      `SELECT a.id, a.name, a.email, a.is_simulated
+      `SELECT a.id, a.name, a.email, a.is_simulated, gm.personal_context
        FROM group_memberships gm
        JOIN accounts a ON a.id = gm.account_id
        WHERE gm.group_id = ?
@@ -2525,12 +2554,6 @@ app.post("/api/exercises", async (c) => {
   const groupInfo = await c.env.DB.prepare("SELECT name, description FROM groups WHERE id = ?")
     .bind(groupId)
     .first<{ name: string; description: string }>();
-  const llmConfig = {
-    apiKey: c.env.LLM_API_KEY,
-    apiUrl: c.env.LLM_API_URL,
-    model: c.env.LLM_MODEL,
-  };
-
   let simIndex = 0;
   let callCreatedCount = 0;
   const recipientSummaries: Array<{
@@ -2552,10 +2575,10 @@ app.post("/api/exercises", async (c) => {
     // Tailor copy to this group using only the group description (never interview answers).
     let emailCopy: Awaited<ReturnType<typeof generateEmailCopy>> = null;
     if (target.is_simulated !== 1) {
-      emailCopy = await generateEmailCopy(llmConfig, {
-        scenario,
-        groupDescription: groupInfo?.description ?? "",
-      });
+      emailCopy = await generateEmailCopy(
+        { apiKey: c.env.DEEPSEEK_API_KEY, model: c.env.DEEPSEEK_EMAIL_MODEL },
+        { scenario, groupDescription: groupInfo?.description ?? "", personalContext: target.personal_context },
+      );
     }
 
     const builtEmail = buildExerciseEmail({
@@ -2632,15 +2655,35 @@ app.post("/api/exercises", async (c) => {
       const effectiveVoiceId = cloneVoiceId ?? DEFAULT_STOCK_VOICE_ID;
       const targetFirstName = firstNameOf(target.name);
       const callHash = await sha256Hex(
-        `call-v2|${effectiveVoiceId}|${auth.account.name}|${targetFirstName}|${membership.name}|${scenario}|${groupInfo?.description ?? ""}`,
+        `call-v2|${effectiveVoiceId}|${auth.account.name}|${targetFirstName}|${membership.name}|${scenario}|${groupInfo?.description ?? ""}|${target.personal_context}`,
       );
       const callCacheKey = `call-tts-cache/${effectiveVoiceId}/${callHash}.mp3`;
-      const cachedCall = await getMedia(c.env.MEDIA_KV, callCacheKey);
+      // Demo: the call to the demo owner may already be prepared (script, audio
+      // and lip-synced video rendered after onboarding), so it can ring at once.
+      const prepared = await findPreparedCall(c.env, {
+        launcherId: auth.account.id,
+        recipientId: target.id,
+        groupId,
+        avatarCloneId: wantsVideoCall ? (avatarClone?.id ?? null) : null,
+        voiceCloneId: cloneVoiceId && voiceClone ? voiceClone.id : null,
+        contextHash: await preparedCallContextHash({
+          launcherName: auth.account.name,
+          targetFirstName,
+          groupName: groupInfo?.name ?? membership.name,
+          groupDescription: groupInfo?.description ?? "",
+          personalContext: target.personal_context ?? "",
+        }),
+      });
+      const cachedCall = prepared ? null : await getMedia(c.env.MEDIA_KV, callCacheKey);
 
       let script: string;
       let audioR2Key: string | null = null;
 
-      if (cachedCall && cachedCall.metadata?.script) {
+      if (prepared?.script) {
+        script = prepared.script;
+        audioR2Key = prepared.audio_kv_key;
+        callStatus = "pending";
+      } else if (cachedCall && cachedCall.metadata?.script) {
         script = cachedCall.metadata.script;
         audioR2Key = callCacheKey;
         callStatus = "pending";
@@ -2656,6 +2699,7 @@ app.post("/api/exercises", async (c) => {
             targetFirstName,
             groupName: groupInfo?.name ?? membership.name,
             groupDescription: groupInfo?.description ?? "",
+            personalContext: target.personal_context,
           },
         );
 
@@ -2691,7 +2735,13 @@ app.post("/api/exercises", async (c) => {
         // provider succeeds.
         videoKvKey = avatarClone.sample_kv_key;
         videoStatus = "ready";
-        if (!lipSyncProviderConfigured(c.env)) {
+        if (prepared?.video_kv_key) {
+          videoKvKey = prepared.video_kv_key;
+        } else if (prepared?.status === "rendering" && prepared.video_job_id) {
+          // Prepared render still running: ring as soon as it finishes.
+          videoJobId = prepared.video_job_id;
+          videoStatus = "generating";
+        } else if (!lipSyncProviderConfigured(c.env)) {
           console.warn(
             `[lipsync] call ${callId}: skipped, provider not configured (LIPSYNC_PROVIDER=${c.env.LIPSYNC_PROVIDER ?? "unset"}); using raw face clip`,
           );
@@ -2956,6 +3006,8 @@ app.get("/api/calls/pending", async (c) => {
 
   // 1) Resolve renders still in flight. Calls do not ring while rendering.
   await resolveRenderingVideoCalls(c.env, { recipientId: auth.account.id }, executionCtxOrNull(c));
+  // The launcher's phone polls here too, which keeps their prepared demo call moving.
+  refreshPreparedCallsInBackground(c.env, executionCtxOrNull(c), auth.account.id);
 
   // 2) Expire stale ringing calls (never ones still rendering).
   const cutoff = now - CALL_EXPIRY_MS;
@@ -3497,4 +3549,32 @@ app.post("/api/demo/reset", async (c) => {
   });
 });
 
-export default app;
+// Every minute: advance video calls still rendering. Without this, a call only
+// moves on while one of the two phones polls, and the push that wakes the
+// recipient is sent only once the video is ready.
+export async function resolveAllRenderingVideoCalls(env: Env, ctx: BackgroundCtx | null): Promise<void> {
+  const recipients = await env.DB.prepare(
+    `SELECT DISTINCT recipient_id FROM calls
+     WHERE status = 'pending' AND call_type = 'video' AND video_status = 'generating'
+     LIMIT 50`,
+  ).all<{ recipient_id: string }>();
+  for (const row of recipients.results) {
+    try {
+      await resolveRenderingVideoCalls(env, { recipientId: row.recipient_id }, ctx);
+    } catch (err) {
+      console.error("[lipsync] scheduled resolve failed:", err instanceof Error ? err.message : err);
+    }
+  }
+}
+
+export default {
+  fetch: app.fetch,
+  async scheduled(_controller: unknown, env: Env, ctx: BackgroundCtx) {
+    ctx.waitUntil(resolveAllRenderingVideoCalls(env, ctx));
+    ctx.waitUntil(
+      refreshPreparedCalls(env, ctx).catch((err) =>
+        console.error("[prepared-call] scheduled refresh failed:", err instanceof Error ? err.message : err),
+      ),
+    );
+  },
+};

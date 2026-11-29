@@ -232,11 +232,11 @@ class ApiClient(
         return executeJson(getRequest("/api/practice$query"))
     }
 
-    suspend fun createGroup(name: String, description: String = ""): GroupDto =
-        executeJson<GroupEnvelope>(postJsonRequest("/api/groups", CreateGroupRequest(name, description))).group
+    suspend fun createGroup(name: String, description: String = "", personalContext: String = ""): GroupDto =
+        executeJson<GroupEnvelope>(postJsonRequest("/api/groups", CreateGroupRequest(name, description, personalContext))).group
 
-    suspend fun joinGroupByCode(inviteCode: String): GroupDto =
-        executeJson<GroupEnvelope>(postJsonRequest("/api/groups/join", JoinGroupCodeRequest(inviteCode.trim()))).group
+    suspend fun joinGroupByCode(inviteCode: String, personalContext: String = ""): GroupDto =
+        executeJson<GroupEnvelope>(postJsonRequest("/api/groups/join", JoinGroupCodeRequest(inviteCode.trim(), personalContext))).group
 
     suspend fun createExercise(request: CreateExerciseRequest): CreateExerciseResponse {
         val normalized = if (request.recipientIds.isEmpty() && request.targetIds.isNotEmpty()) {

@@ -295,6 +295,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         name: String,
         email: String,
         phone: String?,
+        personalContext: String,
         onJoined: (groupId: String, ownerName: String, groupName: String) -> Unit,
     ) {
         viewModelScope.launch {
@@ -306,6 +307,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         name = name.trim(),
                         email = email.trim(),
                         phone = phone?.trim()?.takeIf { it.isNotEmpty() },
+                        personalContext = personalContext.trim(),
                     ),
                 )
                 sessionStore.saveSession(res)
@@ -752,10 +754,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         refreshPractice(groupId)
     }
 
-    fun createGroup(name: String, description: String, onSuccess: () -> Unit = {}) {
+    fun createGroup(name: String, description: String, personalContext: String, onSuccess: () -> Unit = {}) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            runCatching { apiClient.createGroup(name.trim(), description.trim()) }
+            runCatching { apiClient.createGroup(name.trim(), description.trim(), personalContext.trim()) }
                 .onSuccess { group ->
                     sessionStore.activeGroupId = group.id
                     _uiState.update {
@@ -776,10 +778,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun joinGroupByCode(code: String, onSuccess: () -> Unit = {}) {
+    fun joinGroupByCode(code: String, personalContext: String, onSuccess: () -> Unit = {}) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            runCatching { apiClient.joinGroupByCode(code) }
+            runCatching { apiClient.joinGroupByCode(code, personalContext.trim()) }
                 .onSuccess { group ->
                     sessionStore.activeGroupId = group.id
                     _uiState.update {
@@ -971,6 +973,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             pendingLaunchExerciseId = res.resolvedExerciseId,
                         )
                     }
+                    if (!request.isTestRun) refreshLearn()
                     onLaunched(res.resolvedExerciseId, res.resolvedTestToken)
                 }
                 .onFailure { err ->
