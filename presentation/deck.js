@@ -183,52 +183,96 @@ const SLIDES = [
   },
   {
     html: () => `
-      <div class="kicker"><span class="dot"></span>Under the hood</div>
-      <h2>Native Android, serverless backend, real AI.</h2>
-      <div class="arch">
-        <div class="card">
-          <div class="icon-tile teal">${I.phone}</div>
-          <h3>Android app</h3>
-          <p>Kotlin + Jetpack Compose. Deep links for invites and exercise links, in-app practice calls.</p>
-        </div>
-        <div class="arrow"><span>HTTPS</span></div>
-        <div class="card coral-shadow">
-          <div class="icon-tile coral">${I.cloud}</div>
-          <h3>Cloudflare Worker</h3>
-          <p>Hono REST API on fish.unexcellent.com.</p>
-          <div class="chips"><span class="pill navy">D1</span><span class="pill navy">KV audio cache</span><span class="pill navy">Email Service</span></div>
-        </div>
-        <div class="arrow"><span>APIs</span></div>
-        <div class="services">
-          <div class="card"><div class="icon-tile sun">${I.spark}</div><div><h3>Claude Haiku</h3><p>Tailored emails, call scripts, debriefs</p></div></div>
-          <div class="card"><div class="icon-tile teal">${I.wave}</div><div><h3>ElevenLabs</h3><p>Voice clone, TTS, Scribe speech-to-text</p></div></div>
-          <div class="card"><div class="icon-tile navy">${I.mail}</div><div><h3>Real email delivery</h3><p>Look-alike “Northbridge University IT”</p></div></div>
+      <div class="arch-paper arch-a">
+        <h2>Native Android, serverless backend, real AI.</h2>
+        <div class="arch-a-stage">
+          <svg class="arch-a-svg" viewBox="0 0 1696 620" fill="none" aria-hidden="true">
+            <!-- Android -> Worker -->
+            <line x1="440" y1="310" x2="616" y2="310" stroke="#23806f" stroke-width="2.5"/>
+            <circle cx="440" cy="310" r="6" fill="#f5f6f4" stroke="#23806f" stroke-width="2.5"/>
+            <polygon points="616,310 604,303 604,317" fill="#23806f"/>
+
+            <!-- Worker -> 3 services (clean orthogonal fan-out) -->
+            <path d="M 1036 310 H 1126 M 1126 112 V 508 M 1126 112 H 1200 M 1126 310 H 1200 M 1126 508 H 1200" stroke="rgba(24, 48, 61, 0.32)" stroke-width="2.2"/>
+            <circle cx="1036" cy="310" r="6" fill="#f5f6f4" stroke="#23806f" stroke-width="2.5"/>
+            <circle cx="1200" cy="112" r="5" fill="#23806f"/>
+            <circle cx="1200" cy="310" r="5" fill="#23806f"/>
+            <circle cx="1200" cy="508" r="5" fill="#dd5a44"/>
+          </svg>
+
+          <div class="arch-a-node arch-a-client">
+            <div class="arch-zone">CLIENT</div>
+            <h3>Android app</h3>
+            <p>Kotlin</p>
+          </div>
+
+          <div class="arch-a-node arch-a-edge">
+            <div class="arch-zone">EDGE BACKEND</div>
+            <h3>Cloudflare Worker</h3>
+            <p>Hono, D1 &amp; KV cache</p>
+          </div>
+
+          <div class="arch-a-services">
+            <div class="arch-a-svc">
+              <div class="arch-zone">LLM</div>
+              <h3>Claude Haiku</h3>
+              <p>Emails, call scripts &amp; debriefs</p>
+            </div>
+            <div class="arch-a-svc">
+              <div class="arch-zone">VOICE AI</div>
+              <h3>ElevenLabs</h3>
+              <p>Voice clone, TTS &amp; Scribe</p>
+            </div>
+            <div class="arch-a-svc arch-a-svc-coral">
+              <div class="arch-zone">DELIVERY</div>
+              <h3>Cloudflare Email</h3>
+              <p>Look-alike university mail</p>
+            </div>
+          </div>
         </div>
       </div>`,
-    notes: "Native Android app talks to a Cloudflare Worker. Claude writes the emails, call scripts and debriefs; ElevenLabs clones the voice and transcribes the interview.",
-  },
-  {
-    html: () => `
-      <div class="kicker"><span class="dot"></span>Safe by design</div>
-      <h2>Same tools as scammers. <span class="hl-teal">Opposite rules.</span></h2>
-      <div class="grid-3" style="grid-template-columns:repeat(4,1fr);gap:36px">
-        <div class="card"><div class="icon-tile teal">${I.check}</div><h3>Double opt-in</h3><p>Receiving attacks and cloning your voice are separate toggles, off by default.</p></div>
-        <div class="card"><div class="icon-tile navy">${I.users}</div><h3>Group only</h3><p>Only consenting friends in your group can target you or use your voice.</p></div>
-        <div class="card"><div class="icon-tile coral">${I.trash}</div><h3>Delete anytime</h3><p>One tap removes your voice clone, at the provider too.</p></div>
-        <div class="card"><div class="icon-tile sun">${I.lock}</div><h3>No credentials</h3><p>The “Log in” link never asks for a password. It opens the debrief.</p></div>
-      </div>`,
-    notes: "Everything is consented, scoped to the group, and reversible. We never collect credentials.",
+    notes: "Native Android app talks to a Cloudflare Worker. Claude writes the emails, call scripts and debriefs; ElevenLabs clones the voice and transcribes the interview; Cloudflare Email delivers real look-alike emails.",
   },
   {
     dark: true,
+    bare: true,
     html: () => `
-      <div class="closing" style="height:100%">
-        <div class="kicker"><span class="dot"></span>HackYourMates</div>
-        <h2>The first time you meet this attack, it should be <span class="hl-sun">a game</span> — not a loss.</h2>
-        <div class="url">${I.hook.replace("<svg", '<svg width="34" height="34"')} fish.unexcellent.com</div>
+      <div class="closing-sea">
+        <div class="closing-brand">${I.logo}<span>HackYourMates</span></div>
+        <h2>Meet the scam as a game,<br>not as a loss.</h2>
       </div>
       ${sea}`,
-    notes: "Scammers already use leaked data and cloned voices. We use the same tools, with consent, inside your own friend group, so the first time you meet this attack, it's a game, not a loss.",
+    notes: "Scammers already use leaked data and cloned voices. We use the same tools, with consent, inside your own friend group, so the first time you meet this attack, it's a game, not a loss. (Hit right arrow for the Safe by design backup slide during Q&A.)",
+  },
+  {
+    backup: true,
+    html: () => `
+      <div class="safe-paper safe-7c">
+        <h2>Same tools as scammers. Opposite rules.</h2>
+        <div class="guard-ledger">
+          <div class="guard-row">
+            <span class="guard-idx">1</span>
+            <span class="guard-title">Double opt-in</span>
+            <span class="guard-desc">Attacks and voice cloning are separate toggles, off by default.</span>
+          </div>
+          <div class="guard-row">
+            <span class="guard-idx">2</span>
+            <span class="guard-title">Group only</span>
+            <span class="guard-desc">Only consenting friends in your circle can target you.</span>
+          </div>
+          <div class="guard-row">
+            <span class="guard-idx guard-idx-coral">3</span>
+            <span class="guard-title">Delete anytime</span>
+            <span class="guard-desc">One tap wipes your voice clone, at ElevenLabs too.</span>
+          </div>
+          <div class="guard-row">
+            <span class="guard-idx">4</span>
+            <span class="guard-title">Zero credentials</span>
+            <span class="guard-desc">Trap links never ask for passwords, only open the debrief.</span>
+          </div>
+        </div>
+      </div>`,
+    notes: "Backup slide for Q&A: Everything is consented, scoped to the group, reversible at ElevenLabs, and never collects credentials.",
   },
 ];
 
@@ -459,8 +503,12 @@ function go(n) {
   });
   stage.classList.toggle("on-dark", !!SLIDES[current].dark);
   stage.classList.toggle("bare", !!SLIDES[current].bare);
-  document.getElementById("counter").textContent = `${String(current + 1).padStart(2, "0")} / ${String(SLIDES.length).padStart(2, "0")}`;
-  document.getElementById("progress").style.width = `${((current + 1) / SLIDES.length) * 100}%`;
+  const mainCount = SLIDES.filter((s) => !s.backup).length;
+  const isBackup = !!SLIDES[current].backup;
+  document.getElementById("counter").textContent = isBackup
+    ? "BACKUP"
+    : `${String(current + 1).padStart(2, "0")} / ${String(mainCount).padStart(2, "0")}`;
+  document.getElementById("progress").style.width = `${(Math.min(current + 1, mainCount) / mainCount) * 100}%`;
   document.getElementById("notes").innerHTML = `<b>SPEAKER NOTES · ${current + 1}</b>${SLIDES[current].notes || ""}`;
   history.replaceState(null, "", `#${current + 1}`);
   mountPhones();
