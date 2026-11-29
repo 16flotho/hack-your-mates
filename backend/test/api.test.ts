@@ -1871,11 +1871,12 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
     });
 
     it.each([
-      ["lip-sync is off", { LIPSYNC_PROVIDER: "" }],
-      ["only a Sync key is set", { LIPSYNC_PROVIDER: "", SYNC_API_KEY: "k" }],
-      ["the launcher is not the avatar owner", { ANAM_OWNER_EMAIL: "someone@else.example" }],
-      ["no avatar owner is configured", { ANAM_OWNER_EMAIL: "" }],
-    ])("rings at once with the own clip and own voice when %s", async (_name, overrides) => {
+      ["lip-sync is off", { LIPSYNC_PROVIDER: "" }, { callType: "video", hasVideo: true, videoStatus: "ready" }],
+      ["only a Sync key is set", { LIPSYNC_PROVIDER: "", SYNC_API_KEY: "k" }, { callType: "video", hasVideo: true, videoStatus: "ready" }],
+      // Anam can't render: no video from the face photo, just a normal call.
+      ["the launcher is not the avatar owner", { ANAM_OWNER_EMAIL: "someone@else.example" }, { callType: "audio", hasVideo: false }],
+      ["no avatar owner is configured", { ANAM_OWNER_EMAIL: "" }, { callType: "audio", hasVideo: false }],
+    ])("rings at once with the own voice when %s", async (_name, overrides, expected) => {
       const t = await setup(overrides);
       await t.consent(true, true);
       const push = vi.spyOn(pushModule, "sendCallPush").mockResolvedValue(undefined);
@@ -1883,7 +1884,7 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
       expect((await t.launch()).status).toBe(201);
       expect(render).not.toHaveBeenCalled();
       expect(push).toHaveBeenCalledTimes(1);
-      expect(await t.pending()).toMatchObject({ callType: "video", hasVideo: true, videoStatus: "ready" });
+      expect(await t.pending()).toMatchObject(expected);
       const tts = fetchCalls.filter((call) => call.url.includes("/text-to-speech/"));
       expect(tts.length).toBeGreaterThan(0);
       expect(tts.every((call) => call.url.includes("/text-to-speech/own-voice"))).toBe(true);
@@ -2087,14 +2088,14 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
       expect((await t.launch()).status).toBe(400);
     });
 
-    it("rings with the raw clip when rendering fails", async () => {
+    it("rings as a normal audio call when rendering fails", async () => {
       const t = await setup();
       await t.consent(true, true);
       const push = vi.spyOn(pushModule, "sendCallPush").mockResolvedValue(undefined);
       vi.spyOn(videoModule, "createLipSyncJob").mockResolvedValue({ ok: true, jobId: "job", status: "PENDING" });
       vi.spyOn(videoModule, "getLipSyncJobStatus").mockResolvedValue({ ok: true, status: "FAILED" });
       await t.launch();
-      expect(await t.pending()).toMatchObject({ callType: "video", hasVideo: true, videoStatus: "failed" });
+      expect(await t.pending()).toMatchObject({ callType: "audio", hasVideo: false, videoStatus: "failed" });
       expect(push).toHaveBeenCalledTimes(1);
     });
   });

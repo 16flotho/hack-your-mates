@@ -80,7 +80,7 @@ const app = new Hono<{ Bindings: Env; Variables: Variables }>();
 
 const CALL_EXPIRY_MS = 60_000;
 // How long a video call may wait for its Sync.so lip-sync render before it rings
-// with the raw face clip instead. The ring window starts after this, not before.
+// as a plain audio call instead. The ring window starts after this, not before.
 const VIDEO_RENDER_TIMEOUT_MS = 90_000;
 // Anam may first have to build the launcher's avatar and import their voice
 // (only once per person), then render; the call waits for all of it.
@@ -293,7 +293,7 @@ async function resolveRenderingVideoCalls(
           .run();
         row.video_job_id = attempt.jobId;
       } else {
-        console.warn(`[lipsync] call ${row.id}: anam unavailable (${attempt.reason}); using raw face clip`);
+        console.warn(`[lipsync] call ${row.id}: anam unavailable (${attempt.reason}); ringing as audio call`);
       }
     }
 
@@ -316,13 +316,14 @@ async function resolveRenderingVideoCalls(
       timedOut;
     if (!videoKey && !gaveUp) continue;
 
-    // Claim the transition so concurrent pollers push only once. On failure the
-    // raw face clip stays in place (video_kv_key already points at it).
+    // Claim the transition so concurrent pollers push only once. Without a
+    // rendered video the call rings as a plain audio call (no face-photo video).
     const claimed = await env.DB.prepare(
-      `UPDATE calls SET video_kv_key = COALESCE(?, video_kv_key), video_status = ?, created_at = ?
+      `UPDATE calls SET video_kv_key = ?, video_status = ?, created_at = ?,
+              call_type = CASE WHEN ? IS NULL THEN 'audio' ELSE call_type END
        WHERE id = ? AND status = 'pending' AND call_type = 'video' AND video_status = 'generating'`,
     )
-      .bind(videoKey, videoKey ? "ready" : "failed", nowMs(), row.id)
+      .bind(videoKey, videoKey ? "ready" : "failed", nowMs(), videoKey, row.id)
       .run();
 
     if (claimed.meta.changes) {
@@ -342,7 +343,7 @@ async function resolveRenderingVideoCalls(
 
 // Signed media URLs let Sync.so fetch a face clip / voice audio without a session.
 // They require a real configured secret: without one, no URLs are issued and the
-// public media endpoint rejects everything (video calls fall back to the raw clip).
+// public media endpoint rejects everything (video calls ring as audio calls).
 function getMediaSigningSecret(env: Env): string | null {
   const secret = (env.MEDIA_SIGNING_SECRET ?? "").trim();
   return secret.length >= 16 ? secret : null;
@@ -2720,19 +2721,17 @@ app.post("/api/exercises", async (c) => {
         }
       }
 
-      const callType = wantsVideoCall ? "video" : "audio";
       let videoKvKey: string | null = null;
       let videoJobId: string | null = null;
       let videoStatus: "none" | "generating" | "ready" | "failed" = "none";
 
       if (wantsVideoCall && avatarClone) {
-        // The raw face clip is always the fallback video (played muted next to the
-        // cloned audio). A lip-synced render replaces it only if the configured
-        // provider succeeds.
-        videoKvKey = avatarClone.sample_kv_key;
-        videoStatus = "ready";
+        // A lip-synced render is the video. If the configured provider can't make
+        // one, the call rings as a plain audio call (no video from the face photo).
+        // Only with lip-sync switched off is the raw face clip the video by design.
         if (prepared?.video_kv_key) {
           videoKvKey = prepared.video_kv_key;
+          videoStatus = "ready";
         } else if (prepared?.status === "rendering" && prepared.video_job_id) {
           // Prepared render still running: ring as soon as it finishes.
           videoJobId = prepared.video_job_id;
@@ -2741,6 +2740,8 @@ app.post("/api/exercises", async (c) => {
           console.warn(
             `[lipsync] call ${callId}: skipped, provider not configured (LIPSYNC_PROVIDER=${c.env.LIPSYNC_PROVIDER ?? "unset"}); using raw face clip`,
           );
+          videoKvKey = avatarClone.sample_kv_key;
+          videoStatus = "ready";
         } else if (getLipSyncProvider(c.env) === "anam") {
           // The launcher's own face photo and voice clone, set up in Anam once.
           // The call rings only after the render is done (or gives up).
@@ -2756,11 +2757,11 @@ app.post("/api/exercises", async (c) => {
           } else if (attempt.state === "waiting") {
             videoStatus = "generating";
           } else {
-            console.warn(`[lipsync] call ${callId}: anam unavailable (${attempt.reason}); using raw face clip`);
+            console.warn(`[lipsync] call ${callId}: anam unavailable (${attempt.reason}); ringing as audio call`);
           }
         } else if (!lipSyncAllowedFor(c.env, auth.account.email)) {
           console.warn(
-            `[lipsync] call ${callId}: skipped, launcher is not ANAM_OWNER_EMAIL; using raw face clip`,
+            `[lipsync] call ${callId}: skipped, launcher is not ANAM_OWNER_EMAIL; ringing as audio call`,
           );
         } else {
           let job: Awaited<ReturnType<typeof createLipSyncJob>> | null = null;
@@ -2783,7 +2784,7 @@ app.post("/api/exercises", async (c) => {
               });
             } else {
               console.warn(
-                `[lipsync] call ${callId}: skipped, missing prerequisite (tts audio=${Boolean(audioR2Key)}, MEDIA_SIGNING_SECRET=${signingSecret !== null}, public base url=${isPubliclyReachableBaseUrl(c.env.APP_BASE_URL)}); using raw face clip`,
+                `[lipsync] call ${callId}: skipped, missing prerequisite (tts audio=${Boolean(audioR2Key)}, MEDIA_SIGNING_SECRET=${signingSecret !== null}, public base url=${isPubliclyReachableBaseUrl(c.env.APP_BASE_URL)}); ringing as audio call`,
               );
             }
           } else {
@@ -2798,10 +2799,13 @@ app.post("/api/exercises", async (c) => {
             videoJobId = job.jobId;
             videoStatus = "generating";
           } else if (job) {
-            console.error(`[lipsync] call ${callId}: job creation failed: ${job.error}; using raw face clip`);
+            console.error(`[lipsync] call ${callId}: job creation failed: ${job.error}; ringing as audio call`);
           }
         }
       }
+
+      // A video call that got no video (and none on the way) rings as audio.
+      const callType = wantsVideoCall && (videoKvKey || videoStatus === "generating") ? "video" : "audio";
 
       await c.env.DB.prepare(
         `INSERT INTO calls (
