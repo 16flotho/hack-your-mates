@@ -126,6 +126,18 @@ export const SCREENS = [
     detail: (t) => find(t, /^Join (.+)$/)?.[0],
   },
   {
+    id: "consent",
+    tone: "teal",
+    kicker: "CONSENT · OPT-IN",
+    title: "Your rules for the group",
+    any: ["STEP 1 OF 2 · CONSENT", "Your rules for ", "Use my voice for practice calls"],
+    bullets: [
+      "Practice attacks and voice cloning are separate toggles",
+      "Both toggles start off by default",
+      "Voice clone stays inside the group and can be deleted anytime",
+    ],
+  },
+  {
     id: "interview",
     tone: "teal",
     kicker: "VOICE INTERVIEW",

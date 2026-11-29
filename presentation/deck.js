@@ -1,5 +1,26 @@
 import { PhoneMirror } from "./mirror.js";
-import { detectScreen } from "./screens.js";
+import { SCREENS, detectScreen } from "./screens.js";
+
+// ---- Rehearsal screenshots for the live demo slide (activated via `,` / `.`) ---
+// Default state is `demoStep === -1` (live adb phones or offline placeholders).
+// Pressing `.` on the demo slide enters step 0; `,` steps back and exits at -1.
+const SCREEN_BY_ID = new Map(SCREENS.map((s) => [s.id, s]));
+const DEMO_STEPS = [
+  { A: { shot: "join.png", screen: "join", detail: "Join Uni crew" }, B: { shot: "home.png", screen: "home" } },
+  { A: { shot: "interview.png", screen: "interview", detail: "Question 1 of 2" }, B: { shot: "home.png", screen: "home" } },
+  { A: { shot: "learn.png", screen: "learn" }, B: { shot: "home.png", screen: "home" } },
+  { A: { shot: "lesson.png", screen: "lesson", detail: "MOD 01" }, B: { shot: "home.png", screen: "home" } },
+  { A: { shot: "attack.png", screen: "attack" }, B: { shot: "home.png", screen: "home" } },
+  { A: { shot: "bites.png", screen: "bites" }, B: { shot: "call-ringing.png", screen: "call-ringing", detail: "Caller: Sam" } },
+  { A: { shot: "bites.png", screen: "bites" }, B: { shot: "call-live.png", screen: "call-live" } },
+  { A: { shot: "bites.png", screen: "bites" }, B: { shot: "mail.png", screen: "mail" } },
+  { A: { shot: "bites.png", screen: "bites" }, B: { shot: "phished.png", screen: "phished", detail: "Thomas got you, with an email and a call" } },
+  { A: { shot: "bites.png", screen: "bites" }, B: { shot: "debrief-flags.png", screen: "debrief-flags", detail: "3 of 3 red flags found" } },
+  { A: { shot: "bites.png", screen: "bites" }, B: { shot: "debrief-tricks.png", screen: "debrief-tricks", detail: "TRICK 1 / 3" } },
+  { A: { shot: "practice.png", screen: "practice" }, B: { shot: "debrief-next.png", screen: "debrief-next" } },
+];
+let demoStep = -1;
+const demoSlotFor = (role) => (demoStep >= 0 && SLIDES[current]?.demo ? DEMO_STEPS[demoStep]?.[role] || null : null);
 
 // ---- Icons (inline SVG, stroke = currentColor) --------------------------------
 const I = {
@@ -385,23 +406,43 @@ function mountPhones() {
   if (!slide) return;
   slide.querySelectorAll(".phone-unit").forEach((unit) => {
     const role = unit.dataset.role;
-    const dev = deviceFor(role);
+    const slot = demoSlotFor(role);
+    const dev = slot ? null : deviceFor(role);
     unit.querySelector(".lp-who").textContent = `${roles[role].label}'s phone`;
     const tag = unit.querySelector(".lp-device");
-    tag.textContent = dev ? prettyName(dev) : "offline";
-    tag.title = dev ? dev.serial : "";
+    if (slot) {
+      tag.textContent = `rehearsal · ${String(demoStep + 1).padStart(2, "0")} / ${String(DEMO_STEPS.length).padStart(2, "0")}`;
+      tag.title = "Press , / . to step through demo screenshots";
+    } else {
+      tag.textContent = dev ? prettyName(dev) : "offline";
+      tag.title = dev ? dev.serial : "";
+    }
     // Size the phone from the device's aspect ratio, at (almost) full slide height.
     const phone = unit.querySelector(".phone");
     const H = 1016;
+    const bezel = 18;
     const ar = dev ? dev.width / dev.height : 1080 / 2400;
     phone.style.height = `${H}px`;
-    phone.style.width = `${Math.round((H - 28) * ar + 28)}px`;
+    phone.style.width = `${Math.round((H - bezel) * ar + bezel)}px`;
     const screen = unit.querySelector(".screen");
-    const mirror = dev && mirrors.get(dev.serial);
-    if (mirror) {
-      if (mirror.canvas.parentElement !== screen) { screen.innerHTML = ""; screen.appendChild(mirror.canvas); }
-    } else if (!screen.querySelector(".placeholder")) {
-      screen.innerHTML = placeholder(role);
+    if (slot) {
+      let img = screen.querySelector("img.demo-shot");
+      if (!img) {
+        screen.innerHTML = "";
+        img = document.createElement("img");
+        img.className = "demo-shot";
+        img.alt = "";
+        screen.appendChild(img);
+      }
+      const nextSrc = `demo-shots/${slot.shot}`;
+      if (img.getAttribute("src") !== nextSrc) img.setAttribute("src", nextSrc);
+    } else {
+      const mirror = dev && mirrors.get(dev.serial);
+      if (mirror) {
+        if (mirror.canvas.parentElement !== screen) { screen.innerHTML = ""; screen.appendChild(mirror.canvas); }
+      } else if (!screen.querySelector(".placeholder")) {
+        screen.innerHTML = placeholder(role);
+      }
     }
     renderPanel(unit);
   });
@@ -417,11 +458,13 @@ function updatePhoneStates() {
   const slide = slideEls[current];
   if (!slide) return;
   slide.querySelectorAll(".phone-unit").forEach((unit) => {
-    const dev = deviceFor(unit.dataset.role);
-    const state = dev ? mirrors.get(dev.serial)?.state || "connecting" : "offline";
+    const slot = demoSlotFor(unit.dataset.role);
+    const dev = slot ? null : deviceFor(unit.dataset.role);
+    const scr = slot ? SCREEN_BY_ID.get(slot.screen) : null;
+    const state = slot ? (scr?.idle ? "offline" : "live") : dev ? mirrors.get(dev.serial)?.state || "connecting" : "offline";
     unit.querySelectorAll(".live-dot").forEach((d) => { d.className = `live-dot ${state}`; });
     const ind = unit.querySelector(".audio-ind");
-    const wantsSound = roles[unit.dataset.role].audio && dev;
+    const wantsSound = !slot && roles[unit.dataset.role].audio && dev;
     ind.hidden = !wantsSound;
     if (wantsSound) {
       const st = muted ? "muted" : audioState.devices[dev.serial]?.state || (audioState.available ? "starting" : "unavailable");
@@ -444,22 +487,26 @@ async function syncAudio() {
 
 function renderPanel(unit) {
   const role = unit.dataset.role;
-  const dev = deviceFor(role);
+  const slot = demoSlotFor(role);
+  const dev = slot ? null : deviceFor(role);
   const panel = unit.querySelector(".live-panel");
   const body = panel.querySelector(".lp-body");
-  const scr = dev ? lastScreen.get(dev.serial) : null;
-  const asleep = dev && lastAwake.get(dev.serial) === false;
+  const baseScr = slot ? SCREEN_BY_ID.get(slot.screen) : null;
+  const scr = slot ? (baseScr ? { ...baseScr, detail: slot.detail || null } : null) : dev ? lastScreen.get(dev.serial) : null;
+  const asleep = !slot && dev && lastAwake.get(dev.serial) === false;
   // Grey the phone out while nothing happens on it: offline, screen off, home
   // screen, another app, or waiting for the bait to land.
-  const idle = !dev || asleep || !!scr?.idle;
+  const idle = (!slot && !dev) || asleep || !!scr?.idle;
   unit.classList.toggle("idle", idle);
-  const key = dev ? (asleep ? "asleep" : scr ? `${scr.id}|${scr.detail || ""}` : "watching") : "offline";
+  const key = slot
+    ? `demo|${scr ? `${scr.id}|${scr.detail || ""}` : "none"}`
+    : dev ? (asleep ? "asleep" : scr ? `${scr.id}|${scr.detail || ""}` : "watching") : "offline";
   if (body.dataset.key === key) return;
 
   let html;
   if (asleep) {
     html = `<div class="lp-kicker">STANDBY</div><h4>Screen is off</h4><p class="lp-idle">Waiting for ${roles[role].label}'s next move.</p>`;
-  } else if (!dev) {
+  } else if (!slot && !dev) {
     html = `<div class="lp-kicker">NO SIGNAL</div><h4>Phone ${role} is offline</h4><p class="lp-idle">The slide still works — connect a device any time and it appears here live.</p>`;
   } else if (!scr) {
     html = `<div class="lp-kicker">WATCHING</div><h4>Waiting for ${roles[role].label}</h4><p class="lp-idle">Bullet points follow the screen as the demo moves on.</p>`;
@@ -547,6 +594,7 @@ function go(n, { animate = false } = {}) {
   }
 
   current = target;
+  if (!SLIDES[current]?.demo) demoStep = -1;
   slideEls.forEach((el, i) => {
     el.classList.toggle("active", i === current);
     el.classList.toggle("before", i < current);
@@ -569,6 +617,14 @@ document.addEventListener("keydown", (e) => {
   const k = e.key;
   if (["ArrowRight", "ArrowDown", "PageDown", " ", "Enter"].includes(k)) { e.preventDefault(); go(current + 1, { animate: true }); }
   else if (["ArrowLeft", "ArrowUp", "PageUp", "Backspace"].includes(k)) { e.preventDefault(); go(current - 1); }
+  else if (k === "." && SLIDES[current]?.demo) {
+    e.preventDefault();
+    if (demoStep < DEMO_STEPS.length - 1) { demoStep += 1; mountPhones(); }
+  }
+  else if (k === "," && SLIDES[current]?.demo) {
+    e.preventDefault();
+    if (demoStep >= 0) { demoStep -= 1; mountPhones(); }
+  }
   else if (k === "Home") go(0);
   else if (k === "End") go(SLIDES.length - 1);
   else if (k === "f" || k === "F") document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
