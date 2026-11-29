@@ -35,6 +35,7 @@
     "LLM_API_URL": "https://llm.hackatum.check24.de/api/v1/proxy/anthropic/auto/v1/messages",
     "LLM_MODEL": "claude-haiku-5-5",
     "DEEPSEEK_EMAIL_MODEL": "deepseek-flash",
-    "DEMO_MODE": "1"
+    "DEMO_MODE": "1",
+    "ANAM_DELIVERY_MODE": "realtime"
   }
 }

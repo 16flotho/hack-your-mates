@@ -15,11 +15,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -86,7 +89,19 @@ fun AttackScreen(
     val hasVoiceClone = practice?.effectiveHasVoiceConsent == true &&
         (practice.effectiveHasVoiceClone || uiState.user?.hasVoiceClone == true)
     val canUseVoiceCall = practice?.canUseVoiceCall == true
-    val canUseVideoCall = practice?.canUseVideoCall == true
+    val rawCanUseVideoCall = practice?.canUseVideoCall == true
+    val videoAvatarStatus = practice?.videoAvatarStatus
+    val videoAvatarCreating = rawCanUseVideoCall && videoAvatarStatus == "creating"
+    val videoAvatarFailed = rawCanUseVideoCall && videoAvatarStatus == "failed"
+    val canUseVideoCall = rawCanUseVideoCall && !videoAvatarCreating && !videoAvatarFailed
+
+    // Poll practice readiness every 4s while Anam is still building the avatar.
+    LaunchedEffect(videoAvatarCreating, groupId) {
+        while (videoAvatarCreating) {
+            delay(4_000L)
+            onRefreshPractice(groupId)
+        }
+    }
 
     var selectedScenario by remember(practice?.recommendedScenario) {
         mutableStateOf(
@@ -259,10 +274,26 @@ fun AttackScreen(
                     Row(modifier = Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         ChoiceTile(
                             title = "Email + video",
+                            subtitle = when {
+                                videoAvatarCreating -> "Building avatar…"
+                                videoAvatarFailed -> "Avatar failed · retake photo"
+                                else -> null
+                            },
                             selected = selectedChannel == "video_call" && canUseVideoCall,
                             enabled = canUseVideoCall,
+                            isError = videoAvatarFailed,
                             onClick = { if (canUseVideoCall) selectedChannel = "video_call" },
-                            icon = { tint -> VideoIcon(tint = tint, size = 22.dp) },
+                            icon = { tint ->
+                                if (videoAvatarCreating) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        strokeWidth = 2.dp,
+                                        color = Muted,
+                                    )
+                                } else {
+                                    VideoIcon(tint = tint, size = 22.dp)
+                                }
+                            },
                             modifier = Modifier.weight(1f).fillMaxHeight(),
                         )
                         ChoiceTile(
@@ -382,6 +413,7 @@ private fun ChoiceTile(
     icon: @Composable (Color) -> Unit,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
+    isError: Boolean = false,
 ) {
     val shape = RoundedCornerShape(10.dp)
     Column(
@@ -389,21 +421,40 @@ private fun ChoiceTile(
             .clip(shape)
             .background(
                 when {
+                    isError -> CoralSoft
                     !enabled -> Stone
                     selected -> SunSoft
                     else -> White
                 },
             )
-            .border(2.dp, if (selected && enabled) Ink else Line, shape)
+            .border(
+                2.dp,
+                when {
+                    isError -> Coral
+                    selected && enabled -> Ink
+                    else -> Line
+                },
+                shape,
+            )
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        icon(if (enabled) Ink else Muted)
+        icon(
+            when {
+                isError -> Coral
+                enabled -> Ink
+                else -> Muted
+            },
+        )
         Text(
             text = title,
-            color = if (enabled) Navy else Muted,
+            color = when {
+                isError -> Coral
+                enabled -> Navy
+                else -> Muted
+            },
             fontWeight = FontWeight.Bold,
             fontSize = 16.sp,
             textAlign = TextAlign.Center,
@@ -412,7 +463,7 @@ private fun ChoiceTile(
         if (subtitle != null) {
             Text(
                 text = subtitle,
-                color = Muted,
+                color = if (isError) Coral else Muted,
                 fontSize = 13.sp,
                 textAlign = TextAlign.Center,
             )

@@ -87,8 +87,10 @@ object IncomingCalls {
         context.getSystemService(NotificationManager::class.java).cancel(id.hashCode())
     }
     fun answer(context: Context, id: String) {
-        showInApp(context, id)
-        connections[id]?.setActive()
+        // Release the Telecom Connection once the in-app call screen takes over. Keeping it
+        // ACTIVE holds Telecom's locked VoIP audio focus, which causes Android WebView's
+        // AudioFocusDelegate (USAGE_MEDIA) to be denied and freezes WebRTC <video> playback.
+        finish(context, id)
     }
     fun finish(context: Context, id: String) {
         context.getSystemService(NotificationManager::class.java).cancel(id.hashCode())

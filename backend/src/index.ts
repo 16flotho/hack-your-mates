@@ -27,6 +27,7 @@ import { buildLearnPayload, findLessonBySlug } from "./lessons";
 import { extractInterviewContext, generateCallScript, generateEmailCopy, toSpeechWithPauses } from "./llm";
 import { getMedia, putMedia } from "./media";
 import {
+  createAnamSessionToken,
   createLipSyncJob,
   downloadVideoAsset,
   getLipSyncJobStatus,
@@ -37,10 +38,12 @@ import {
 } from "./video";
 import {
   anamEnabled,
+  anamRealtimeEnabled,
   deleteAnamAvatarsFor,
   deleteAnamVoicesFor,
   ensureAnamAvatar,
   ensureAnamVoice,
+  resolveAnamCredentials,
   tryStartAnamJob,
   type BackgroundCtx,
 } from "./anam";
@@ -199,7 +202,8 @@ async function getLatestAvatarClone(
 ): Promise<AvatarCloneRow | null> {
   return db
     .prepare(
-      `SELECT id, account_id, provider, sample_kv_key, mime_type, status, created_at, deleted_at
+      `SELECT id, account_id, provider, sample_kv_key, mime_type, status, created_at, deleted_at,
+              anam_avatar_id, anam_status, anam_updated_at
        FROM avatar_clones
        WHERE account_id = ? AND deleted_at IS NULL
        ORDER BY created_at DESC
@@ -2158,6 +2162,12 @@ app.get("/api/practice", async (c) => {
   );
   const myVideoConsent = Boolean(myVideoConsentRow);
   const hasAvatarClone = Boolean(avatarClone && avatarClone.status === "ready");
+  let videoAvatarStatus: "none" | "creating" | "ready" | "failed" = hasAvatarClone ? "ready" : "none";
+  if (hasAvatarClone && myVideoConsent && anamEnabled(c.env)) {
+    const creds = await resolveAnamCredentials(c.env, executionCtxOrNull(c), auth.account);
+    videoAvatarStatus =
+      creds.state === "ready" ? "ready" : creds.state === "waiting" ? "creating" : "failed";
+  }
   const activeGroupDto = {
     id: activeGroupRow.id,
     name: activeGroupRow.name,
@@ -2199,6 +2209,7 @@ app.get("/api/practice", async (c) => {
     hasAvatarClone,
     canUseVideoCall: myVoiceConsent && hasVoiceClone && myVideoConsent && hasAvatarClone,
     avatarCloneStatus: avatarClone?.status ?? "none",
+    videoAvatarStatus,
     recommendedScenario:
       ctx?.recommended_scenario ?? "university-account-reverification",
     recommendedChannels: ctx?.recommended_channels ?? ["email", "voice_call"],
@@ -2714,95 +2725,120 @@ app.post("/api/exercises", async (c) => {
 
       let videoKvKey: string | null = null;
       let videoJobId: string | null = null;
-      let videoStatus: "none" | "generating" | "ready" | "failed" = "none";
+      let videoStatus: "none" | "generating" | "ready" | "failed" | "realtime" = "none";
+      let anamAvatarId: string | null = null;
+      let anamVoiceId: string | null = null;
 
       if (wantsVideoCall && avatarClone) {
-        // A lip-synced render is the video. If the configured provider can't make
-        // one, the call rings as a plain audio call (no video from the face photo).
-        // Only with lip-sync switched off is the raw face clip the video by design.
-        if (prepared?.video_kv_key) {
-          videoKvKey = prepared.video_kv_key;
-          videoStatus = "ready";
-        } else if (prepared?.status === "rendering" && prepared.video_job_id) {
-          // Prepared render still running: ring as soon as it finishes.
-          videoJobId = prepared.video_job_id;
-          videoStatus = "generating";
-        } else if (!lipSyncProviderConfigured(c.env)) {
-          console.warn(
-            `[lipsync] call ${callId}: skipped, provider not configured (LIPSYNC_PROVIDER=${c.env.LIPSYNC_PROVIDER ?? "unset"}); using raw face clip`,
-          );
-          videoKvKey = avatarClone.sample_kv_key;
-          videoStatus = "ready";
-        } else if (getLipSyncProvider(c.env) === "anam") {
-          // The launcher's own face photo and voice clone, set up in Anam once.
-          // The call rings only after the render is done (or gives up).
-          const attempt = await tryStartAnamJob(
+        if (anamRealtimeEnabled(c.env)) {
+          // Real-time WebRTC mode: snapshot the ready Anam avatar + voice ids and ring
+          // immediately instead of waiting 45-60s for a batch MP4 render. If avatar or
+          // voice setup is still running, the call rings as audio (see callType below).
+          const creds = await resolveAnamCredentials(
             c.env,
             executionCtxOrNull(c),
-            { id: callId, script },
             auth.account,
           );
-          if (attempt.state === "started") {
-            videoJobId = attempt.jobId;
-            videoStatus = "generating";
-          } else if (attempt.state === "waiting") {
-            videoStatus = "generating";
+          if (creds.state === "ready") {
+            videoStatus = "realtime";
+            anamAvatarId = creds.avatarId;
+            anamVoiceId = creds.voiceId;
           } else {
-            console.warn(`[lipsync] call ${callId}: anam unavailable (${attempt.reason}); ringing as audio call`);
+            const reason = creds.state === "waiting" ? "avatar/voice setup still in progress" : creds.reason;
+            console.warn(`[anam-realtime] call ${callId}: ${reason}; ringing as audio call`);
           }
-        } else if (!lipSyncAllowedFor(c.env, auth.account.email)) {
-          console.warn(
-            `[lipsync] call ${callId}: skipped, launcher is not ANAM_OWNER_EMAIL; ringing as audio call`,
-          );
         } else {
-          let job: Awaited<ReturnType<typeof createLipSyncJob>> | null = null;
-          if (lipSyncNeedsPublicMedia(c.env)) {
-            // sync / replicate: the provider downloads the face clip + TTS audio
-            // from us, so we need public, signed media URLs and real TTS audio.
-            const signingSecret = getMediaSigningSecret(c.env);
-            if (
-              audioR2Key &&
-              signingSecret !== null &&
-              isPubliclyReachableBaseUrl(c.env.APP_BASE_URL)
-            ) {
-              const [signedVideoUrl, signedAudioUrl] = await Promise.all([
-                createSignedMediaUrl(c.env, signingSecret, avatarClone.sample_kv_key),
-                createSignedMediaUrl(c.env, signingSecret, audioR2Key),
-              ]);
-              job = await createLipSyncJob(c.env, {
-                videoUrl: signedVideoUrl,
-                audioUrl: signedAudioUrl,
-              });
-            } else {
-              console.warn(
-                `[lipsync] call ${callId}: skipped, missing prerequisite (tts audio=${Boolean(audioR2Key)}, MEDIA_SIGNING_SECRET=${signingSecret !== null}, public base url=${isPubliclyReachableBaseUrl(c.env.APP_BASE_URL)}); ringing as audio call`,
-              );
-            }
-          } else {
-            // anam: renders from the script against a pre-created avatar + voice
-            // and never fetches from us — works even on a non-public backend.
-            job = await createLipSyncJob(c.env, {
-              script,
-              idempotencyKey: callId,
-            });
-          }
-          if (job?.ok) {
-            videoJobId = job.jobId;
+          // A lip-synced render is the video. If the configured provider can't make
+          // one, the call rings as a plain audio call (no video from the face photo).
+          // Only with lip-sync switched off is the raw face clip the video by design.
+          if (prepared?.video_kv_key) {
+            videoKvKey = prepared.video_kv_key;
+            videoStatus = "ready";
+          } else if (prepared?.status === "rendering" && prepared.video_job_id) {
+            // Prepared render still running: ring as soon as it finishes.
+            videoJobId = prepared.video_job_id;
             videoStatus = "generating";
-          } else if (job) {
-            console.error(`[lipsync] call ${callId}: job creation failed: ${job.error}; ringing as audio call`);
+          } else if (!lipSyncProviderConfigured(c.env)) {
+            console.warn(
+              `[lipsync] call ${callId}: skipped, provider not configured (LIPSYNC_PROVIDER=${c.env.LIPSYNC_PROVIDER ?? "unset"}); using raw face clip`,
+            );
+            videoKvKey = avatarClone.sample_kv_key;
+            videoStatus = "ready";
+          } else if (getLipSyncProvider(c.env) === "anam") {
+            // The launcher's own face photo and voice clone, set up in Anam once.
+            // The call rings only after the render is done (or gives up).
+            const attempt = await tryStartAnamJob(
+              c.env,
+              executionCtxOrNull(c),
+              { id: callId, script },
+              auth.account,
+            );
+            if (attempt.state === "started") {
+              videoJobId = attempt.jobId;
+              videoStatus = "generating";
+            } else if (attempt.state === "waiting") {
+              videoStatus = "generating";
+            } else {
+              console.warn(`[lipsync] call ${callId}: anam unavailable (${attempt.reason}); ringing as audio call`);
+            }
+          } else if (!lipSyncAllowedFor(c.env, auth.account.email)) {
+            console.warn(
+              `[lipsync] call ${callId}: skipped, launcher is not ANAM_OWNER_EMAIL; ringing as audio call`,
+            );
+          } else {
+            let job: Awaited<ReturnType<typeof createLipSyncJob>> | null = null;
+            if (lipSyncNeedsPublicMedia(c.env)) {
+              // sync / replicate: the provider downloads the face clip + TTS audio
+              // from us, so we need public, signed media URLs and real TTS audio.
+              const signingSecret = getMediaSigningSecret(c.env);
+              if (
+                audioR2Key &&
+                signingSecret !== null &&
+                isPubliclyReachableBaseUrl(c.env.APP_BASE_URL)
+              ) {
+                const [signedVideoUrl, signedAudioUrl] = await Promise.all([
+                  createSignedMediaUrl(c.env, signingSecret, avatarClone.sample_kv_key),
+                  createSignedMediaUrl(c.env, signingSecret, audioR2Key),
+                ]);
+                job = await createLipSyncJob(c.env, {
+                  videoUrl: signedVideoUrl,
+                  audioUrl: signedAudioUrl,
+                });
+              } else {
+                console.warn(
+                  `[lipsync] call ${callId}: skipped, missing prerequisite (tts audio=${Boolean(audioR2Key)}, MEDIA_SIGNING_SECRET=${signingSecret !== null}, public base url=${isPubliclyReachableBaseUrl(c.env.APP_BASE_URL)}); ringing as audio call`,
+                );
+              }
+            } else {
+              // anam: renders from the script against a pre-created avatar + voice
+              // and never fetches from us — works even on a non-public backend.
+              job = await createLipSyncJob(c.env, {
+                script,
+                idempotencyKey: callId,
+              });
+            }
+            if (job?.ok) {
+              videoJobId = job.jobId;
+              videoStatus = "generating";
+            } else if (job) {
+              console.error(`[lipsync] call ${callId}: job creation failed: ${job.error}; ringing as audio call`);
+            }
           }
         }
       }
 
       // A video call that got no video (and none on the way) rings as audio.
-      const callType = wantsVideoCall && (videoKvKey || videoStatus === "generating") ? "video" : "audio";
+      const callType =
+        wantsVideoCall && (videoKvKey || videoStatus === "generating" || videoStatus === "realtime")
+          ? "video"
+          : "audio";
 
       await c.env.DB.prepare(
         `INSERT INTO calls (
            id, exercise_id, recipient_id, caller_name, script, audio_r2_key,
-           call_type, video_kv_key, video_job_id, video_status, status, created_at, answered_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+           call_type, video_kv_key, video_job_id, video_status, anam_avatar_id, anam_voice_id,
+           status, created_at, answered_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
       )
         .bind(
           callId,
@@ -2815,6 +2851,8 @@ app.post("/api/exercises", async (c) => {
           videoKvKey,
           videoJobId,
           videoStatus,
+          anamAvatarId,
+          anamVoiceId,
           callStatus,
           nowMs(),
         )
@@ -3012,7 +3050,8 @@ app.get("/api/calls/pending", async (c) => {
 
   const call = await c.env.DB.prepare(
     `SELECT id, exercise_id, recipient_id, caller_name, script, audio_r2_key,
-            call_type, video_kv_key, video_job_id, video_status, status, created_at, answered_at
+            call_type, video_kv_key, video_job_id, video_status, anam_avatar_id, anam_voice_id,
+            status, created_at, answered_at
      FROM calls
      WHERE recipient_id = ? AND status = 'pending' AND created_at >= ?
        AND NOT (call_type = 'video' AND video_status = 'generating')
@@ -3032,6 +3071,18 @@ app.get("/api/calls/pending", async (c) => {
     .bind(call.exercise_id)
     .first<{ name: string }>();
 
+  const isRealtimeVideo =
+    call.call_type === "video" &&
+    call.video_status === "realtime" &&
+    Boolean(call.anam_avatar_id) &&
+    Boolean(call.anam_voice_id);
+  const isMp4Video = call.call_type === "video" && !isRealtimeVideo && Boolean(call.video_kv_key);
+  const deliveryMode: "realtime" | "mp4" | "audio" = isRealtimeVideo
+    ? "realtime"
+    : isMp4Video
+      ? "mp4"
+      : "audio";
+
   return c.json({
     call: {
       id: call.id,
@@ -3040,7 +3091,8 @@ app.get("/api/calls/pending", async (c) => {
       callerInitial: call.caller_name.trim().slice(0, 1).toUpperCase() || "F",
       groupName: callGroup?.name ?? "Uni crew",
       script: call.script,
-      callType: call.call_type === "video" && call.video_kv_key ? "video" : "audio",
+      callType: isRealtimeVideo || isMp4Video ? "video" : "audio",
+      deliveryMode,
       hasAudio: Boolean(call.audio_r2_key),
       audioUrl: call.audio_r2_key ? `/api/calls/${call.id}/audio` : null,
       hasVideo: Boolean(call.video_kv_key),
@@ -3063,7 +3115,9 @@ app.post("/api/calls/:id/answer", async (c) => {
 
   const callId = c.req.param("id").trim();
   const call = await c.env.DB.prepare(
-    "SELECT id, exercise_id, recipient_id, caller_name, script, audio_r2_key, status, created_at, answered_at FROM calls WHERE id = ?",
+    `SELECT id, exercise_id, recipient_id, caller_name, script, audio_r2_key,
+            call_type, video_status, anam_avatar_id, anam_voice_id, status, created_at, answered_at
+     FROM calls WHERE id = ?`,
   )
     .bind(callId)
     .first<CallRow>();
@@ -3090,6 +3144,29 @@ app.post("/api/calls/:id/answer", async (c) => {
     .run();
   if (!answered.meta.changes) return c.json({ error: "Call is no longer pending" }, 409);
 
+  let realtime: { provider: "anam"; sessionToken: string; maxDurationSec: number } | null = null;
+  if (
+    call.call_type === "video" &&
+    call.video_status === "realtime" &&
+    call.anam_avatar_id &&
+    call.anam_voice_id
+  ) {
+    const tokenResult = await createAnamSessionToken(c.env, {
+      avatarId: call.anam_avatar_id,
+      voiceId: call.anam_voice_id,
+      personaName: call.caller_name,
+    });
+    if (tokenResult.ok) {
+      realtime = {
+        provider: "anam",
+        sessionToken: tokenResult.sessionToken,
+        maxDurationSec: 45,
+      };
+    } else {
+      console.warn(`[anam-realtime] call ${call.id}: session token failed (${tokenResult.error}); client will fall back to audio`);
+    }
+  }
+
   return c.json({
     ok: true,
     id: call.id,
@@ -3102,6 +3179,7 @@ app.post("/api/calls/:id/answer", async (c) => {
       script: call.script,
       hasAudio: Boolean(call.audio_r2_key),
       audioUrl: call.audio_r2_key ? `/api/calls/${call.id}/audio` : null,
+      realtime,
     },
   });
 });

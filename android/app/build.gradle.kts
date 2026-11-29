@@ -87,6 +87,7 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
+    implementation("androidx.webkit:webkit:1.12.1")
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

@@ -30,3 +30,5 @@ ANAM_OWNER_EMAIL=""
 # "1" imports each person's ElevenLabs voice clone into Anam so the video speaks
 # in their own voice. This stores ELEVENLABS_API_KEY with Anam. Off: stock ANAM_VOICE_ID.
 ANAM_IMPORT_VOICES=""
+# "realtime" streams WebRTC on call answer; "batch" (default) pre-renders MP4s.
+ANAM_DELIVERY_MODE="realtime"

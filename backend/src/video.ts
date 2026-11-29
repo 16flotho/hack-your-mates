@@ -703,3 +703,65 @@ export async function deleteAnamVoice(env: Env, voiceId: string): Promise<boolea
     return false;
   }
 }
+
+export type AnamSessionTokenResult =
+  | { ok: true; sessionToken: string }
+  | { ok: false; error: string };
+
+const ANAM_SESSION_TOKEN_TIMEOUT_MS = 5_000;
+
+// Mints a short-lived WebRTC session token for real-time avatar streaming.
+// Called only when the target answers the call, so missed/declined calls incur zero billing.
+// Never logs sessionToken or ANAM_API_KEY.
+export async function createAnamSessionToken(
+  env: Env,
+  input: { avatarId: string; voiceId: string; personaName?: string },
+): Promise<AnamSessionTokenResult> {
+  const key = anamKey(env);
+  if (!key) return { ok: false, error: "ANAM_API_KEY is not configured" };
+
+  const avatarId = input.avatarId.trim();
+  const voiceId = input.voiceId.trim();
+  if (!avatarId || !voiceId) {
+    return { ok: false, error: "avatarId and voiceId are required" };
+  }
+
+  const personaName = (input.personaName?.trim() || "HYM Caller").slice(0, 60);
+
+  try {
+    const response = await fetch(`${ANAM_API_BASE_URL}/auth/session-token`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${key}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        personaConfig: {
+          name: personaName,
+          avatarId,
+          voiceId,
+          llmId: "CUSTOMER_CLIENT_V1",
+        },
+      }),
+      signal: AbortSignal.timeout(ANAM_SESSION_TOKEN_TIMEOUT_MS),
+    });
+
+    if (!response.ok) {
+      const detail = await response.text().catch(() => "");
+      return {
+        ok: false,
+        error: `Anam session-token failed (${response.status}): ${detail.slice(0, 200)}`,
+      };
+    }
+
+    const data = (await response.json()) as { sessionToken?: string };
+    const sessionToken = data.sessionToken?.trim();
+    if (!sessionToken) {
+      return { ok: false, error: "Anam session-token response missing sessionToken" };
+    }
+    return { ok: true, sessionToken };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return { ok: false, error: `Anam session-token error: ${message}` };
+  }
+}

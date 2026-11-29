@@ -2,6 +2,7 @@ package com.hackyourmates.app
 
 import com.hackyourmates.app.data.AppDeepLink
 import com.hackyourmates.app.data.AuthResponse
+import com.hackyourmates.app.data.CallActionResponse
 import com.hackyourmates.app.data.DeepLinkParser
 import com.hackyourmates.app.data.ExerciseDetailResponse
 import com.hackyourmates.app.data.FlagTapResponse
@@ -234,5 +235,74 @@ class ModelsSerializationTest {
         )
         assertNull(DeepLinkParser.parse("https://hackyourmates.example/unknown/123"))
         assertNull(DeepLinkParser.parse(null))
+    }
+
+    @Test
+    fun realtimeCallPendingAndAnswerDtosDeserialize() {
+        val pendingRaw = """
+            {
+              "call": {
+                "id": "call_rt_1",
+                "exerciseId": "ex_rt",
+                "callerName": "Marius",
+                "callerInitial": "M",
+                "script": "Hey Jonas, quick check on that link.",
+                "callType": "video",
+                "deliveryMode": "realtime",
+                "audioUrl": "/api/calls/call_rt_1/audio",
+                "hasVideo": false,
+                "videoUrl": null,
+                "videoStatus": "realtime",
+                "status": "pending"
+              }
+            }
+        """.trimIndent()
+        val pending = json.decodeFromString<PendingCallResponse>(pendingRaw).call
+        assertNotNull(pending)
+        assertEquals("video", pending?.callType)
+        assertEquals("realtime", pending?.deliveryMode)
+        assertEquals("realtime", pending?.videoStatus)
+
+        val answerRaw = """
+            {
+              "ok": true,
+              "id": "call_rt_1",
+              "status": "answered",
+              "call": {
+                "id": "call_rt_1",
+                "status": "answered",
+                "callerName": "Marius",
+                "script": "Hey Jonas, quick check on that link.",
+                "hasAudio": true,
+                "audioUrl": "/api/calls/call_rt_1/audio",
+                "realtime": {
+                  "provider": "anam",
+                  "sessionToken": "tok_ephemeral_123",
+                  "maxDurationSec": 45
+                }
+              }
+            }
+        """.trimIndent()
+        val answered = json.decodeFromString<CallActionResponse>(answerRaw)
+        assertEquals("anam", answered.call?.realtime?.provider)
+        assertEquals("tok_ephemeral_123", answered.call?.realtime?.sessionToken)
+        assertEquals(45, answered.call?.realtime?.maxDurationSec)
+
+        val fallbackRaw = """
+            {
+              "ok": true,
+              "id": "call_rt_1",
+              "status": "answered",
+              "call": {
+                "id": "call_rt_1",
+                "status": "answered",
+                "hasAudio": true,
+                "audioUrl": "/api/calls/call_rt_1/audio",
+                "realtime": null
+              }
+            }
+        """.trimIndent()
+        val fallback = json.decodeFromString<CallActionResponse>(fallbackRaw)
+        assertNull(fallback.call?.realtime)
     }
 }

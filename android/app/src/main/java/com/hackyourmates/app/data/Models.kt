@@ -284,6 +284,8 @@ data class PracticeResponse(
     val hasAvatarClone: Boolean = false,
     val canUseVideoCall: Boolean = false,
     val avatarCloneStatus: String = "none",
+    /** Optional Anam avatar readiness ("creating" | "ready" | "failed"); null on older backends. */
+    val videoAvatarStatus: String? = null,
     val recommendedScenario: String = "university-account-reverification",
     val recommendedChannels: List<String> = listOf("email", "voice_call"),
 ) {
@@ -491,6 +493,7 @@ data class PendingCallDto(
     val groupName: String = "Uni crew",
     val script: String = "",
     val callType: String = "audio",
+    val deliveryMode: String = "audio",
     val audioUrl: String? = null,
     val hasVideo: Boolean = false,
     val videoUrl: String? = null,
@@ -502,10 +505,29 @@ data class PendingCallDto(
 )
 
 @Serializable
+data class RealtimeCallSessionDto(
+    val provider: String = "anam",
+    val sessionToken: String = "",
+    val maxDurationSec: Int = 45,
+)
+
+@Serializable
+data class AnsweredCallDto(
+    val id: String = "",
+    val status: String = "",
+    val callerName: String = "",
+    val script: String = "",
+    val hasAudio: Boolean = false,
+    val audioUrl: String? = null,
+    val realtime: RealtimeCallSessionDto? = null,
+)
+
+@Serializable
 data class CallActionResponse(
     val ok: Boolean = true,
     val id: String = "",
     val status: String = "",
+    val call: AnsweredCallDto? = null,
 )
 
 @Serializable

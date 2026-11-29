@@ -10,7 +10,7 @@
 // call is replaced when the launcher's face, voice or call context changes, and
 // deleted (rows and media) when their face, voice or consent is withdrawn.
 
-import { anamEnabled, tryStartAnamJob, type BackgroundCtx } from "./anam";
+import { anamEnabled, anamRealtimeEnabled, tryStartAnamJob, type BackgroundCtx } from "./anam";
 import { firstNameOf, generateId, nowMs, sha256Hex } from "./crypto";
 import { DEMO_INVITE_CODE, DEMO_OWNER_EMAIL } from "./demo";
 import { synthesizeSpeech } from "./elevenlabs";
@@ -372,6 +372,8 @@ export async function refreshPreparedCalls(
   ctx: BackgroundCtx | null,
   launcherId?: string,
 ): Promise<void> {
+  // Real-time WebRTC calls stream on answer and don't need pre-rendered MP4s.
+  if (anamRealtimeEnabled(env)) return;
   const pair = await loadDemoPair(env);
   if (pair) {
     const launcherIds = launcherId
@@ -414,7 +416,7 @@ export function refreshPreparedCallsInBackground(
   ctx: BackgroundCtx | null,
   launcherId: string,
 ): void {
-  if (!ctx) return;
+  if (!ctx || anamRealtimeEnabled(env)) return;
   ctx.waitUntil(
     refreshPreparedCalls(env, null, launcherId).catch((err) =>
       console.error("[prepared-call] refresh failed:", err instanceof Error ? err.message : err),

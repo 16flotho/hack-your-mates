@@ -19,6 +19,7 @@ export default defineConfig({
 			LLM_MODEL: bindings.text("claude-haiku-5-5"),
 			DEEPSEEK_EMAIL_MODEL: bindings.text("deepseek-flash"),
 			DEMO_MODE: bindings.text("1"),
+			ANAM_DELIVERY_MODE: bindings.text("realtime"),
 			DB: bindings.d1({
 				name: "hackyourmates-db",
 				id: "4bdcf02a-f7e1-4a5f-bd4d-9ff1c7ca93d2",

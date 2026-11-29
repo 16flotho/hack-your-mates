@@ -28,8 +28,9 @@ function createTestEnv(overrides?: Partial<Env>) {
   const anamMigration = readFileSync(resolve(process.cwd(), "migrations/0005_anam_per_user.sql"), "utf8");
   const preparedMigration = readFileSync(resolve(process.cwd(), "migrations/0007_prepared_calls.sql"), "utf8");
   const contextMigration = readFileSync(resolve(process.cwd(), "migrations/0008_membership_context.sql"), "utf8");
+  const realtimeMigration = readFileSync(resolve(process.cwd(), "migrations/0009_calls_realtime.sql"), "utf8");
   const db = new NodeSqliteD1Database(
-    `${MIGRATION_SQL}\n${deliveryMigration}\n${pushMigration}\n${videoMigration}\n${anamMigration}\n${preparedMigration}\n${contextMigration}`,
+    `${MIGRATION_SQL}\n${deliveryMigration}\n${pushMigration}\n${videoMigration}\n${anamMigration}\n${preparedMigration}\n${contextMigration}\n${realtimeMigration}`,
   );
   const kvStore = new InMemoryKVNamespace();
   const mediaKv = kvStore as unknown as KVNamespace;
@@ -1817,9 +1818,9 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
         }, launcher.token);
       const pending = async () =>
         ((await (await req(env, "/api/calls/pending", {}, target.token)).json()) as {
-          call: { videoStatus: string; callType: string; hasVideo: boolean } | null;
+          call: { id: string; videoStatus: string; callType: string; deliveryMode: string; hasVideo: boolean } | null;
         }).call;
-      return { ...ctx, launcher, launch, consent, pending, setClone };
+      return { ...ctx, launcher, target, launch, consent, pending, setClone };
     }
 
     it("requires voice and face consent, and voice changes keep face consent", async () => {
@@ -2097,6 +2098,186 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
       await t.launch();
       expect(await t.pending()).toMatchObject({ callType: "audio", hasVideo: false, videoStatus: "failed" });
       expect(push).toHaveBeenCalledTimes(1);
+    });
+
+    it("streams realtime video immediately on answer without batch rendering", async () => {
+      const t = await setup({
+        ANAM_DELIVERY_MODE: "realtime",
+        ANAM_IMPORT_VOICES: "1",
+      });
+      await t.consent(true, true);
+      // Mark launcher's Anam avatar + voice ready (simulating completed onboarding)
+      await t.env.DB.prepare(
+        "UPDATE avatar_clones SET anam_avatar_id = 'av-live-1', anam_status = 'ready' WHERE deleted_at IS NULL",
+      ).run();
+      await t.env.DB.prepare(
+        "UPDATE voice_clones SET anam_voice_id = 'vc-live-1', anam_voice_status = 'ready' WHERE deleted_at IS NULL",
+      ).run();
+
+      const baseFetch = globalThis.fetch;
+      let sessionTokenCalls = 0;
+      let batchVideoCalls = 0;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          if (url.includes("api.anam.ai/v1/avatar-videos")) {
+            batchVideoCalls += 1;
+            return new Response(JSON.stringify({ id: "should-not-run" }), { status: 200 });
+          }
+          if (url === "https://api.anam.ai/v1/auth/session-token") {
+            sessionTokenCalls += 1;
+            const body = JSON.parse(String(init?.body ?? "{}")) as {
+              personaConfig?: { avatarId?: string; voiceId?: string; llmId?: string };
+            };
+            expect(body.personaConfig?.avatarId).toBe("av-live-1");
+            expect(body.personaConfig?.voiceId).toBe("vc-live-1");
+            expect(body.personaConfig?.llmId).toBe("CUSTOMER_CLIENT_V1");
+            return new Response(JSON.stringify({ sessionToken: "ephemeral-anam-token-123" }), { status: 200 });
+          }
+          return baseFetch(input, init);
+        }),
+      );
+
+      const push = vi.spyOn(pushModule, "sendCallPush").mockResolvedValue(undefined);
+      const launched = await t.launch();
+      expect(launched.status).toBe(201);
+      expect(batchVideoCalls).toBe(0);
+      expect(sessionTokenCalls).toBe(0);
+      expect(push).toHaveBeenCalledTimes(1);
+
+      const pending = await t.pending();
+      expect(pending).toMatchObject({
+        callType: "video",
+        deliveryMode: "realtime",
+        videoStatus: "realtime",
+      });
+      // Still zero Anam session tokens minted while ringing!
+      expect(sessionTokenCalls).toBe(0);
+
+      const answerRes = await req(t.env, `/api/calls/${pending!.id}/answer`, { method: "POST" }, t.target.token);
+      expect(answerRes.status).toBe(200);
+      const answerJson = (await answerRes.json()) as {
+        call: { realtime: { provider: string; sessionToken: string; maxDurationSec: number } | null; audioUrl: string | null };
+      };
+      expect(sessionTokenCalls).toBe(1);
+      expect(answerJson.call.realtime).toEqual({
+        provider: "anam",
+        sessionToken: "ephemeral-anam-token-123",
+        maxDurationSec: 45,
+      });
+      expect(answerJson.call.audioUrl).toBe(`/api/calls/${pending!.id}/audio`);
+    });
+
+    it("falls back to realtime=null on answer when Anam returns 429 or errors", async () => {
+      const t = await setup({
+        ANAM_DELIVERY_MODE: "realtime",
+        ANAM_IMPORT_VOICES: "1",
+      });
+      await t.consent(true, true);
+      await t.env.DB.prepare(
+        "UPDATE avatar_clones SET anam_avatar_id = 'av-live-2', anam_status = 'ready' WHERE deleted_at IS NULL",
+      ).run();
+      await t.env.DB.prepare(
+        "UPDATE voice_clones SET anam_voice_id = 'vc-live-2', anam_voice_status = 'ready' WHERE deleted_at IS NULL",
+      ).run();
+
+      const baseFetch = globalThis.fetch;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          if (String(input) === "https://api.anam.ai/v1/auth/session-token") {
+            return new Response(JSON.stringify({ error: "concurrency limit exceeded" }), { status: 429 });
+          }
+          return baseFetch(input, init);
+        }),
+      );
+
+      await t.launch();
+      const pending = await t.pending();
+      const answerRes = await req(t.env, `/api/calls/${pending!.id}/answer`, { method: "POST" }, t.target.token);
+      expect(answerRes.status).toBe(200);
+      const answerJson = (await answerRes.json()) as { call: { realtime: unknown; audioUrl: string | null } };
+      expect(answerJson.call.realtime).toBeNull();
+      expect(answerJson.call.audioUrl).toBe(`/api/calls/${pending!.id}/audio`);
+    });
+
+    it("mints zero Anam session tokens when a realtime call is declined", async () => {
+      const t = await setup({
+        ANAM_DELIVERY_MODE: "realtime",
+        ANAM_IMPORT_VOICES: "1",
+      });
+      await t.consent(true, true);
+      await t.env.DB.prepare(
+        "UPDATE avatar_clones SET anam_avatar_id = 'av-live-3', anam_status = 'ready' WHERE deleted_at IS NULL",
+      ).run();
+      await t.env.DB.prepare(
+        "UPDATE voice_clones SET anam_voice_id = 'vc-live-3', anam_voice_status = 'ready' WHERE deleted_at IS NULL",
+      ).run();
+
+      const tokenSpy = vi.spyOn(videoModule, "createAnamSessionToken");
+      await t.launch();
+      const pending = await t.pending();
+      const declineRes = await req(t.env, `/api/calls/${pending!.id}/decline`, { method: "POST" }, t.target.token);
+      expect(declineRes.status).toBe(200);
+      expect(tokenSpy).not.toHaveBeenCalled();
+    });
+
+    it("falls back to immediate audio call when Anam avatar is still creating in realtime mode", async () => {
+      const t = await setup({
+        ANAM_DELIVERY_MODE: "realtime",
+        ANAM_OWNER_EMAIL: "",
+      });
+      await t.consent(true, true);
+      await t.env.DB.prepare(
+        "UPDATE avatar_clones SET anam_status = 'creating', anam_avatar_id = 'av-pending', anam_updated_at = ? WHERE deleted_at IS NULL",
+      )
+        .bind(Date.now())
+        .run();
+
+      const baseFetch = globalThis.fetch;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          if (String(input).startsWith("https://api.anam.ai/v1/avatars/av-pending")) {
+            return new Response(JSON.stringify({ id: "av-pending", videoUrl: null }), { status: 200 });
+          }
+          return baseFetch(input, init);
+        }),
+      );
+
+      await t.launch();
+      const pending = await t.pending();
+      expect(pending).toMatchObject({
+        callType: "audio",
+        deliveryMode: "audio",
+        videoStatus: "none",
+      });
+    });
+
+    it("createAnamSessionToken handles 400 and network errors cleanly", async () => {
+      const t = await setup({ ANAM_DELIVERY_MODE: "realtime" });
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response("bad persona config", { status: 400 })),
+      );
+      const bad = await videoModule.createAnamSessionToken(t.env, {
+        avatarId: "av-1",
+        voiceId: "vc-1",
+      });
+      expect(bad.ok).toBe(false);
+
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => {
+          throw new Error("network timeout");
+        }),
+      );
+      const err = await videoModule.createAnamSessionToken(t.env, {
+        avatarId: "av-1",
+        voiceId: "vc-1",
+      });
+      expect(err.ok).toBe(false);
     });
   });
 });

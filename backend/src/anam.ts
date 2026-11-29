@@ -28,8 +28,18 @@ const ANAM_SETUP_STALE_MS = 4 * 60_000;
 
 type AnamPartStatus = "none" | "creating" | "ready" | "failed";
 
+export type AnamDeliveryMode = "batch" | "realtime";
+
 export function anamEnabled(env: Env): boolean {
   return getLipSyncProvider(env) === "anam" && Boolean(env.ANAM_API_KEY?.trim());
+}
+
+export function getAnamDeliveryMode(env: Env): AnamDeliveryMode {
+  return env.ANAM_DELIVERY_MODE?.trim().toLowerCase() === "realtime" ? "realtime" : "batch";
+}
+
+export function anamRealtimeEnabled(env: Env): boolean {
+  return anamEnabled(env) && getAnamDeliveryMode(env) === "realtime";
 }
 
 // Importing a person's ElevenLabs clone into Anam stores our ElevenLabs API key
@@ -243,19 +253,18 @@ async function setVoiceStatus(env: Env, id: string, status: AnamPartStatus, anam
     .run();
 }
 
-export type AnamJobAttempt =
-  | { state: "started"; jobId: string }
+export type AnamCredentialsResult =
+  | { state: "ready"; avatarId: string; voiceId: string }
   | { state: "waiting" }
   | { state: "unavailable"; reason: string };
 
-// Tries to start the Anam render for one call. "waiting" means the launcher's
-// avatar or voice is still being set up; the caller retries on the next poll.
-export async function tryStartAnamJob(
+// Resolves the launcher's Anam avatarId and voiceId, triggering background
+// creation if either is still "none". Shared by realtime and batch video paths.
+export async function resolveAnamCredentials(
   env: Env,
   ctx: BackgroundCtx | null,
-  call: { id: string; script: string },
   launcher: { id: string; name: string; email: string },
-): Promise<AnamJobAttempt> {
+): Promise<AnamCredentialsResult> {
   if (!anamEnabled(env)) return { state: "unavailable", reason: "anam not configured" };
 
   const avatarRow = await env.DB.prepare(
@@ -293,10 +302,29 @@ export async function tryStartAnamJob(
   if (!avatarId) return { state: "unavailable", reason: "no Anam avatar for this launcher" };
   if (!voiceId) return { state: "unavailable", reason: "no Anam voice for this launcher" };
 
+  return { state: "ready", avatarId, voiceId };
+}
+
+export type AnamJobAttempt =
+  | { state: "started"; jobId: string }
+  | { state: "waiting" }
+  | { state: "unavailable"; reason: string };
+
+// Tries to start the Anam render for one call. "waiting" means the launcher's
+// avatar or voice is still being set up; the caller retries on the next poll.
+export async function tryStartAnamJob(
+  env: Env,
+  ctx: BackgroundCtx | null,
+  call: { id: string; script: string },
+  launcher: { id: string; name: string; email: string },
+): Promise<AnamJobAttempt> {
+  const creds = await resolveAnamCredentials(env, ctx, launcher);
+  if (creds.state !== "ready") return creds;
+
   const job = await createLipSyncJob(env, {
     script: call.script,
-    avatarId,
-    voiceId,
+    avatarId: creds.avatarId,
+    voiceId: creds.voiceId,
     idempotencyKey: call.id,
   });
   return job.ok ? { state: "started", jobId: job.jobId } : { state: "unavailable", reason: job.error };

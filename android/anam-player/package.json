@@ -1,0 +1,14 @@
+{
+  "name": "anam-player",
+  "private": true,
+  "description": "WebRTC player for real-time Anam video calls, bundled into android/app/src/main/assets/anam-player/",
+  "type": "module",
+  "packageManager": "pnpm@12.23.0",
+  "scripts": {
+    "build": "esbuild player.js --bundle --minify --format=iife --outfile=../app/src/main/assets/anam-player/player.bundle.js"
+  },
+  "dependencies": {
+    "@anam-ai/js-sdk": "4.29.3",
+    "esbuild": "0.28.2"
+  }
+}

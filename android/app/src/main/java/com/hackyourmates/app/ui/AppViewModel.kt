@@ -22,6 +22,7 @@ import com.hackyourmates.app.data.LearningModule
 import com.hackyourmates.app.data.LiveResultsResponse
 import com.hackyourmates.app.data.PendingCallDto
 import com.hackyourmates.app.data.PracticeResponse
+import com.hackyourmates.app.data.RealtimeCallSessionDto
 import com.hackyourmates.app.data.SessionStore
 import com.hackyourmates.app.data.UserProfile
 import com.hackyourmates.app.data.VideoConsentRequest
@@ -55,6 +56,13 @@ data class IncomingCallUiState(
     val phase: IncomingCallUiPhase = IncomingCallUiPhase.RINGING,
     val waveformLevel: Float = 0f,
     val videoFilePath: String? = null,
+    /** Non-null while an Anam real-time WebRTC video call is connecting or streaming. */
+    val realtimeSession: RealtimeCallSessionDto? = null,
+    /**
+     * True once a realtime call is known to play as cloned audio instead (no session token,
+     * or WebRTC failed to connect). Until then the overlay keeps the preloaded player alive.
+     */
+    val realtimeFallback: Boolean = false,
     /** False while the answered call is still "connecting"; the timer starts once true. */
     val connected: Boolean = false,
     val error: String? = null,
@@ -146,6 +154,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var bitesPollingJob: Job? = null
     private var recordingTimerJob: Job? = null
     private var questionTtsJob: Job? = null
+    private var realtimeConnectTimeoutJob: Job? = null
+    private var realtimeWatchdogJob: Job? = null
     private var lastHandledCallId: String? = null
 
     init {
@@ -1071,40 +1081,194 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun acceptIncomingCall() {
-        val current = _uiState.value.incomingCall ?: return
-        val callId = current.call.id
-        IncomingCalls.answer(getApplication(), callId)
-        audioHelper.stopIncomingRingtone()
-        _uiState.update {
-            it.copy(incomingCall = current.copy(phase = IncomingCallUiPhase.PLAYING, connected = false, error = null))
+    private fun cancelRealtimeJobs() {
+        realtimeConnectTimeoutJob?.cancel()
+        realtimeConnectTimeoutJob = null
+        realtimeWatchdogJob?.cancel()
+        realtimeWatchdogJob = null
+    }
+
+    private fun finishIncomingCall(callId: String, error: String? = null) {
+        cancelRealtimeJobs()
+        IncomingCalls.finish(getApplication(), callId)
+        _uiState.update { state ->
+            val callState = state.incomingCall?.takeIf { it.call.id == callId } ?: return@update state
+            state.copy(
+                incomingCall = callState.copy(
+                    phase = IncomingCallUiPhase.ENDED,
+                    realtimeSession = null,
+                    waveformLevel = 0f,
+                    error = error,
+                ),
+            )
         }
-        fun stillOnCall() = _uiState.value.incomingCall?.call?.id == callId
-        fun endCall(error: String? = null) {
-            IncomingCalls.finish(getApplication(), callId)
+    }
+
+    private fun startAudioPlaybackFallback(callId: String) {
+        cancelRealtimeJobs()
+        val current = _uiState.value.incomingCall?.takeIf { it.call.id == callId } ?: return
+        _uiState.update { state ->
+            val callState = state.incomingCall?.takeIf { it.call.id == callId } ?: return@update state
+            state.copy(incomingCall = callState.copy(realtimeSession = null, realtimeFallback = true))
+        }
+        viewModelScope.launch {
+            val media = CallMedia.cached(callId) ?: CallMedia.prefetch(apiClient, current.call)
+            if (_uiState.value.incomingCall?.call?.id != callId) return@launch
+            if (media == null) {
+                finishIncomingCall(callId, "The call could not connect.")
+                return@launch
+            }
             _uiState.update { state ->
                 val callState = state.incomingCall?.takeIf { it.call.id == callId } ?: return@update state
                 state.copy(
-                    incomingCall = callState.copy(phase = IncomingCallUiPhase.ENDED, waveformLevel = 0f, error = error),
+                    incomingCall = callState.copy(
+                        connected = true,
+                        realtimeSession = null,
+                        videoFilePath = media.video?.absolutePath,
+                    ),
                 )
             }
+            audioHelper.playAudioFile(
+                file = media.audio,
+                scope = viewModelScope,
+                onAmplitude = { level ->
+                    _uiState.update { state ->
+                        val callState = state.incomingCall ?: return@update state
+                        state.copy(incomingCall = callState.copy(waveformLevel = level))
+                    }
+                },
+                onCompleted = {
+                    IncomingCalls.finish(getApplication(), callId)
+                    viewModelScope.launch {
+                        delay(1200L)
+                        finishIncomingCall(callId)
+                    }
+                },
+                onError = { msg -> finishIncomingCall(callId, msg) },
+            )
         }
+    }
+
+    /**
+     * The call currently streaming over Anam WebRTC, or null. Bridge callbacks from a
+     * WebView that is already being torn down (e.g. after the audio fallback took over)
+     * still arrive for a moment and must not touch the call.
+     */
+    private fun activeRealtimeCall(): IncomingCallUiState? =
+        _uiState.value.incomingCall?.takeIf {
+            it.phase == IncomingCallUiPhase.PLAYING && it.realtimeSession != null
+        }
+
+    fun onRealtimeVideoStarted() {
+        val current = activeRealtimeCall() ?: return
+        val callId = current.call.id
+        realtimeConnectTimeoutJob?.cancel()
+        realtimeConnectTimeoutJob = null
+        _uiState.update { state ->
+            val callState = state.incomingCall?.takeIf { it.call.id == callId } ?: return@update state
+            state.copy(incomingCall = callState.copy(connected = true))
+        }
+    }
+
+    fun onRealtimeSpeechComplete() {
+        val current = activeRealtimeCall() ?: return
+        val callId = current.call.id
+        cancelRealtimeJobs()
+        IncomingCalls.finish(getApplication(), callId)
+        viewModelScope.launch {
+            delay(1200L)
+            finishIncomingCall(callId)
+        }
+    }
+
+    fun onRealtimeStreamError(reason: String) {
+        val current = activeRealtimeCall() ?: return
+        val callId = current.call.id
+        Log.w("AppViewModel", "Anam realtime stream issue ($callId): $reason")
+        if (!current.connected) {
+            startAudioPlaybackFallback(callId)
+        } else {
+            finishIncomingCall(callId)
+        }
+    }
+
+    fun acceptIncomingCall() {
+        val current = _uiState.value.incomingCall ?: return
+        val callId = current.call.id
+        cancelRealtimeJobs()
+        IncomingCalls.answer(getApplication(), callId)
+        audioHelper.stopIncomingRingtone()
+        _uiState.update {
+            it.copy(
+                incomingCall = current.copy(
+                    phase = IncomingCallUiPhase.PLAYING,
+                    connected = false,
+                    realtimeSession = null,
+                    error = null,
+                ),
+            )
+        }
+        fun stillOnCall() = _uiState.value.incomingCall?.call?.id == callId
         viewModelScope.launch {
             // Media was normally fetched before ringing; only a call answered straight
-            // from a push notification may still need it.
+            // from a push notification may still need it (and for realtime calls this
+            // prefetches the instant cloned-audio fallback).
             val mediaJob = async { CallMedia.cached(callId) ?: CallMedia.prefetch(apiClient, current.call) }
             val answer = runCatching { apiClient.answerCall(callId) }
             if (answer.isFailure) {
                 mediaJob.cancel()
-                endCall("This call is no longer available.")
+                finishIncomingCall(callId, "This call is no longer available.")
                 return@launch
+            }
+            if (!stillOnCall()) return@launch
+
+            val realtime = answer.getOrNull()?.call?.realtime
+                ?.takeIf { it.provider == "anam" && it.sessionToken.isNotBlank() }
+
+            if (realtime != null) {
+                _uiState.update { state ->
+                    val callState = state.incomingCall?.takeIf { it.call.id == callId } ?: return@update state
+                    state.copy(
+                        incomingCall = callState.copy(
+                            connected = false,
+                            realtimeSession = realtime,
+                            videoFilePath = null,
+                        ),
+                    )
+                }
+                // 8s TTFF fallback: if WebRTC hasn't rendered a speaking frame (e.g. eduroam
+                // firewall or concurrency cap), seamlessly switch to cloned-voice audio.
+                realtimeConnectTimeoutJob = viewModelScope.launch {
+                    delay(8_000L)
+                    val latest = _uiState.value.incomingCall
+                    if (latest?.call?.id == callId && !latest.connected && latest.realtimeSession != null) {
+                        Log.w("AppViewModel", "Anam WebRTC connect timed out after 8s; falling back to audio")
+                        startAudioPlaybackFallback(callId)
+                    }
+                }
+                // Hard safety watchdog so an active Anam WebRTC session can never leak minutes.
+                val maxSec = realtime.maxDurationSec.coerceIn(15, 90)
+                realtimeWatchdogJob = viewModelScope.launch {
+                    delay((maxSec + 5) * 1000L)
+                    if (stillOnCall()) {
+                        finishIncomingCall(callId)
+                    }
+                }
+                return@launch
+            }
+
+            // No realtime session (audio/MP4 call, or the token mint failed): release a
+            // player the overlay may have preloaded while ringing.
+            _uiState.update { state ->
+                val callState = state.incomingCall?.takeIf { it.call.id == callId } ?: return@update state
+                state.copy(incomingCall = callState.copy(realtimeFallback = true))
             }
             val media = mediaJob.await()
             if (!stillOnCall()) return@launch
             if (media == null) {
                 // Keep the call "connected" briefly, then drop it like a failed line.
                 delay(4500L)
-                endCall("The call could not connect.")
+                finishIncomingCall(callId, "The call could not connect.")
                 return@launch
             }
             // A real call takes a moment to connect before the caller is heard.
@@ -1130,16 +1294,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     viewModelScope.launch {
                         // A short silence before the line drops, like a real caller hanging up.
                         delay(1200L)
-                        endCall()
+                        finishIncomingCall(callId)
                     }
                 },
-                onError = { msg -> endCall(msg) },
+                onError = { msg -> finishIncomingCall(callId, msg) },
             )
         }
     }
 
     fun declineIncomingCall() {
         val current = _uiState.value.incomingCall ?: return
+        cancelRealtimeJobs()
         CallMedia.release(current.call.id)
         IncomingCalls.finish(getApplication(), current.call.id)
         audioHelper.stopIncomingRingtone()
@@ -1151,6 +1316,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun dismissEndedCall() {
+        cancelRealtimeJobs()
         _uiState.value.incomingCall?.let {
             IncomingCalls.finish(getApplication(), it.call.id)
             CallMedia.release(it.call.id)

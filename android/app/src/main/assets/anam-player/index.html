@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Anam Call</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0d161b;
+    }
+    /* Pinned to the WebView's edges rather than sized in vw/vh, so the box always
+       matches the view. cover crops the 4:3 stream to fill the portrait screen. */
+    #avatar-video {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center center;
+      display: block;
+      background: #0d161b;
+    }
+  </style>
+</head>
+<body>
+  <video
+    id="avatar-video"
+    autoplay
+    playsinline
+    poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
+  ></video>
+  <script src="./player.bundle.js"></script>
+</body>
+</html>

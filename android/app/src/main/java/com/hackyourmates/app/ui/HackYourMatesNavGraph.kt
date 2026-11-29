@@ -448,6 +448,9 @@ fun HackYourMatesAppRoot(
                     viewModel.dismissEndedCall()
                     callActivity?.finishAndRemoveTask()
                 },
+                onRealtimeVideoStarted = viewModel::onRealtimeVideoStarted,
+                onRealtimeSpeechComplete = viewModel::onRealtimeSpeechComplete,
+                onRealtimeError = viewModel::onRealtimeStreamError,
             )
         }
 

@@ -29,6 +29,8 @@ export interface Env {
   // "1" imports each person's ElevenLabs clone into Anam (shares the
   // ElevenLabs key with Anam). Off: renders use the stock ANAM_VOICE_ID.
   ANAM_IMPORT_VOICES?: string;
+  // "realtime" streams WebRTC on call answer; "batch" (default) renders MP4s ahead of ringing.
+  ANAM_DELIVERY_MODE?: string;
   FCM_SERVICE_ACCOUNT?: string;
 }
 
@@ -155,7 +157,7 @@ export type CallStatus = "pending" | "answered" | "declined" | "missed" | "faile
 
 export type CallType = "audio" | "video";
 
-export type VideoStatus = "none" | "generating" | "ready" | "failed";
+export type VideoStatus = "none" | "generating" | "ready" | "failed" | "realtime";
 
 export interface CallRow {
   id: string;
@@ -168,6 +170,8 @@ export interface CallRow {
   video_kv_key: string | null;
   video_job_id: string | null;
   video_status: VideoStatus;
+  anam_avatar_id?: string | null;
+  anam_voice_id?: string | null;
   status: CallStatus;
   created_at: number;
   answered_at: number | null;
