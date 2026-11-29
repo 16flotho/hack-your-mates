@@ -1346,7 +1346,7 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
     expect(ansRes.status).toBe(200);
     const ans = (await ansRes.json()) as { transcript: string; completed: boolean };
     expect(ans.transcript).toBe("University leak worried our group");
-    expect(ans.completed).toBe(false);
+    expect(ans.completed).toBe(true);
 
     // Launch targeting Paul specifically via targetIds
     const launchRes = await req(

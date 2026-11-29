@@ -123,7 +123,7 @@ fun VoiceInterviewScreen(
 
     val questions = uiState.interviewQuestions
     val currentQuestion = questions.getOrNull(uiState.currentQuestionIndex)
-    val totalQ = questions.size.coerceAtLeast(2)
+    val totalQ = questions.size.coerceAtLeast(1)
     val displayQNum = (uiState.currentQuestionIndex + 1).coerceAtMost(totalQ)
 
     val pulseScale by animateFloatAsState(
@@ -175,7 +175,7 @@ fun VoiceInterviewScreen(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "$totalQ quick questions. Your answers decide which scams you train against.",
+                    text = (if (totalQ == 1) "One quick question." else "$totalQ quick questions.") + " Your answers decide which scams you train against.",
                     color = Muted,
                     fontSize = 15.sp,
                     lineHeight = 21.sp,

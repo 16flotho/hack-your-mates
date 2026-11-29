@@ -532,7 +532,6 @@ function parseMimeExtension(mimeType: string, filename: string): string {
 
 function buildInterviewQuestions(ownerName: string) {
   const q1 = `Hey! Why do you want to join ${ownerName}'s group?`;
-  const q2 = "What is your role in the group?";
   return [
     {
       index: 0,
@@ -541,14 +540,6 @@ function buildInterviewQuestions(ownerName: string) {
       optional: false,
       ttsUrl: `/api/tts?text=${encodeURIComponent(q1)}`,
       audioUrl: `/api/tts?text=${encodeURIComponent(q1)}`,
-    },
-    {
-      index: 1,
-      id: "group-role",
-      text: q2,
-      optional: false,
-      ttsUrl: `/api/tts?text=${encodeURIComponent(q2)}`,
-      audioUrl: `/api/tts?text=${encodeURIComponent(q2)}`,
     },
   ];
 }
@@ -1701,7 +1692,7 @@ app.post("/api/onboarding/interview/answer", async (c) => {
     ? safeJsonParse<InterviewAnswerItem[]>(existing.answers_json, [])
     : [];
 
-  // Starting at questionIndex 0 begins a fresh interview pass so stale Q2 clips aren't reused.
+  // Starting at questionIndex 0 begins a fresh interview pass so stale clips aren't reused.
   const filtered =
     questionIndex === 0
       ? []
@@ -1742,8 +1733,8 @@ app.post("/api/onboarding/interview/answer", async (c) => {
     transcript: answerText,
     combinedTranscript,
     audioR2Key,
-    nextQuestionIndex: questionIndex < 2 ? questionIndex + 1 : null,
-    completed: filtered.length >= 2 || questionIndex >= 1,
+    nextQuestionIndex: null,
+    completed: true,
     totalAudioSeconds: filtered.filter((a) => Boolean(a.audioR2Key)).length * 15,
   });
 });

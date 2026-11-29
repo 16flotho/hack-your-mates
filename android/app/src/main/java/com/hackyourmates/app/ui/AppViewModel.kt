@@ -440,11 +440,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                 index = 0,
                                 text = "Hey! Why do you want to join $owner's group?",
                             ),
-                            InterviewQuestion(
-                                id = "q2",
-                                index = 1,
-                                text = "What is your role in the group?",
-                            ),
                         )
                     }
                     _uiState.update {
