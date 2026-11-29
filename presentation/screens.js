@@ -136,7 +136,7 @@ export const SCREENS = [
     id: "lesson",
     tone: "teal",
     title: "Mission prep",
-    any: [/^QUESTION \d+ \/ \d+$/, [/^Start$/, /^MOD \d+$/], "Learn why", "LEARN WHY", "Remember this", "Leave lesson", "Next question", "Finish lesson"],
+    any: [/^QUESTION \d+ \/ \d+$/, [/^(Start|Done)$/, /^(MOD|CH) \d+(\.\d+)?$/], "Learn why", "LEARN WHY", "Remember this", "Leave lesson", "Next question", "Finish lesson"],
     bullets: [
       "Learn the trick first",
       "Unlocks the next mission",
@@ -146,7 +146,7 @@ export const SCREENS = [
     id: "learn",
     tone: "teal",
     title: "Train your scam radar",
-    any: ["Train your scam radar", "SECURITY BRIEFING"],
+    any: ["Train your scam radar", "SECURITY BRIEFING", "Loading lessons…", "Couldn't load lessons."],
     bullets: [
       "Unlock one step at a time",
       "Real missions in between",
@@ -247,8 +247,8 @@ export const SCREENS = [
     title: "The invite arrives",
     pkg: [/whatsapp/i, /messaging/i, /^org\.thoughtcrime\.securesms$/],
     bullets: [
-      "A mate shares a link",
-      "Opens the app",
+      "Invite link from a mate",
+      "Tap it to join",
     ],
   },
   {
@@ -284,10 +284,24 @@ function matches(entry, text) {
 const hasEntry = (texts, entry) =>
   Array.isArray(entry) ? entry.every((e) => hasEntry(texts, e)) : texts.some((t) => matches(entry, t));
 
+// System screens the app opens mid-flow (camera and photo picker for the face
+// photo, the mic permission dialog, the "Open with" chooser for an invite link).
+// They keep the current explanation instead of greying the phone out.
+const HELPER_PKGS = [
+  /camera/i,
+  /permissioncontroller/,
+  /^com\.android\.intentresolver$/,
+  /^android$/,
+  /^com\.(google\.)?android\.(providers\.media\.module|documentsui)$/,
+];
+
+// The matching screen, or null when nothing matches: the caller keeps its previous
+// explanation (see `observe` in deck.js).
 export function detectScreen(screen) {
   if (!screen) return null;
   const texts = screen.texts || [];
   const pkg = screen.package || "";
+  if (HELPER_PKGS.some((re) => re.test(pkg))) return null;
   for (const s of SCREENS) {
     if (s.pkg) {
       if (s.pkg.some((re) => re.test(pkg))) return s;

@@ -184,7 +184,7 @@ h2 { font-size: 72px; line-height: 1.06; margin-top: 22px; }
 }
 .title-slide .meta-brand svg { width: 46px; height: 46px; }
 .title-slide .meta-sep { opacity: 0.45; }
-.title-slide h1 { font-size: 124px; line-height: 1.02; max-width: 1320px; letter-spacing: -0.035em; color: var(--white); }
+.title-slide h1 { font-size: 112px; line-height: 1.02; max-width: 1440px; letter-spacing: -0.035em; color: var(--white); }
 .title-slide .poster-sub {
   margin: 30px 0 0; max-width: 1240px;
   font-size: 34px; font-weight: 500; line-height: 1.4; letter-spacing: 0;
@@ -488,14 +488,14 @@ h2 { font-size: 72px; line-height: 1.06; margin-top: 22px; }
 .arch-a-stage {
   position: relative;
   width: 1696px;
-  height: 620px;
-  margin-top: 72px;
+  height: 700px;
+  margin-top: 56px;
 }
 .arch-a-svg {
   position: absolute;
   inset: 0;
   width: 1696px;
-  height: 620px;
+  height: 700px;
   pointer-events: none;
 }
 .arch-zone {
@@ -506,7 +506,7 @@ h2 { font-size: 72px; line-height: 1.06; margin-top: 22px; }
 }
 .arch-a-node {
   position: absolute;
-  top: 170px;
+  top: 210px;
   height: 280px;
   padding: 36px 38px;
   border-top: 2.5px solid #10212b;
@@ -543,16 +543,16 @@ h2 { font-size: 72px; line-height: 1.06; margin-top: 22px; }
 .arch-a-services {
   position: absolute;
   left: 1200px;
-  top: 20px;
+  top: 0;
   width: 496px;
-  height: 580px;
+  height: 700px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
 }
 .arch-a-svc {
-  height: 184px;
-  padding: 24px 30px;
+  height: 160px;
+  padding: 16px 30px;
   border-left: 3px solid var(--teal);
   border-top: 1.5px solid rgba(24, 48, 61, 0.12);
   border-bottom: 1.5px solid rgba(24, 48, 61, 0.12);
@@ -561,6 +561,7 @@ h2 { font-size: 72px; line-height: 1.06; margin-top: 22px; }
   flex-direction: column;
   justify-content: center;
 }
+.arch-a-svc .arch-zone { margin-bottom: 12px; }
 .arch-a-svc-coral { border-left-color: var(--coral); }
 .arch-a-svc-coral .arch-zone { color: var(--coral); }
 .arch-a-svc h3 {

@@ -29,12 +29,23 @@ async function loadDemoSteps() {
 }
 
 // One reducer for live polling and rehearsal replay: a screen nothing matches
-// keeps the previous explanation, exactly like the live poll does.
-function observe(prev, data) {
+// keeps the previous explanation, which covers navigation transitions and system
+// screens like the camera. Live polling passes `now`: an in-app screen that
+// reports texts but matches nothing for longer than UNMATCHED_MS drops the stale
+// explanation instead of showing it forever. Replay keeps it, since recorded
+// steps carry no timing.
+const UNMATCHED_MS = 2500;
+function observe(prev, data, now) {
   const next = { ...prev };
   if (typeof data.awake === "boolean") next.awake = data.awake;
   const detected = detectScreen(data);
-  if (detected) next.screen = detected;
+  if (detected) {
+    next.screen = detected;
+    next.unmatchedSince = null;
+  } else if (now != null && data.package === "com.hackyourmates.app" && data.texts?.length) {
+    next.unmatchedSince ??= now;
+    if (now - next.unmatchedSince > UNMATCHED_MS) next.screen = null;
+  }
   return next;
 }
 
@@ -139,8 +150,8 @@ const SLIDES = [
           <span class="meta-sep">–</span>
           <span>HackaTUM</span>
         </div>
-        <h1>Phish your friends<br>before scammers do.</h1>
-        <p class="poster-sub">Consent-based phishing training inside your own friend group.</p>
+        <h1>Phish your friends &amp; family<br>before scammers do.</h1>
+        <p class="poster-sub">Consent-based phishing training among the people you trust.</p>
       </div>
       ${hookLine}
       ${sea}`,
@@ -262,18 +273,19 @@ const SLIDES = [
       <div class="arch-paper arch-a">
         <h2>Native Android, serverless backend, real AI.</h2>
         <div class="arch-a-stage">
-          <svg class="arch-a-svg" viewBox="0 0 1696 620" fill="none" aria-hidden="true">
+          <svg class="arch-a-svg" viewBox="0 0 1696 700" fill="none" aria-hidden="true">
             <!-- Android -> Worker -->
-            <line x1="440" y1="310" x2="616" y2="310" stroke="#23806f" stroke-width="2.5"/>
-            <circle cx="440" cy="310" r="6" fill="#f5f6f4" stroke="#23806f" stroke-width="2.5"/>
-            <polygon points="616,310 604,303 604,317" fill="#23806f"/>
+            <line x1="440" y1="350" x2="616" y2="350" stroke="#23806f" stroke-width="2.5"/>
+            <circle cx="440" cy="350" r="6" fill="#f5f6f4" stroke="#23806f" stroke-width="2.5"/>
+            <polygon points="616,350 604,343 604,357" fill="#23806f"/>
 
-            <!-- Worker -> 3 services (clean orthogonal fan-out) -->
-            <path d="M 1036 310 H 1126 M 1126 112 V 508 M 1126 112 H 1200 M 1126 310 H 1200 M 1126 508 H 1200" stroke="rgba(24, 48, 61, 0.32)" stroke-width="2.2"/>
-            <circle cx="1036" cy="310" r="6" fill="#f5f6f4" stroke="#23806f" stroke-width="2.5"/>
-            <circle cx="1200" cy="112" r="5" fill="#23806f"/>
-            <circle cx="1200" cy="310" r="5" fill="#23806f"/>
-            <circle cx="1200" cy="508" r="5" fill="#dd5a44"/>
+            <!-- Worker -> 4 services (clean orthogonal fan-out) -->
+            <path d="M 1036 350 H 1126 M 1126 80 V 620 M 1126 80 H 1200 M 1126 260 H 1200 M 1126 440 H 1200 M 1126 620 H 1200" stroke="rgba(24, 48, 61, 0.32)" stroke-width="2.2"/>
+            <circle cx="1036" cy="350" r="6" fill="#f5f6f4" stroke="#23806f" stroke-width="2.5"/>
+            <circle cx="1200" cy="80" r="5" fill="#23806f"/>
+            <circle cx="1200" cy="260" r="5" fill="#23806f"/>
+            <circle cx="1200" cy="440" r="5" fill="#23806f"/>
+            <circle cx="1200" cy="620" r="5" fill="#dd5a44"/>
           </svg>
 
           <div class="arch-a-node arch-a-client">
@@ -291,13 +303,18 @@ const SLIDES = [
           <div class="arch-a-services">
             <div class="arch-a-svc">
               <div class="arch-zone">LLM</div>
-              <h3>Claude Haiku</h3>
-              <p>Emails, call scripts &amp; debriefs</p>
+              <h3>DeepSeek</h3>
+              <p>Customized, on-brand emails</p>
             </div>
             <div class="arch-a-svc">
               <div class="arch-zone">VOICE AI</div>
               <h3>ElevenLabs</h3>
               <p>Voice clone, TTS &amp; Scribe</p>
+            </div>
+            <div class="arch-a-svc">
+              <div class="arch-zone">VIDEO AI</div>
+              <h3>Anam</h3>
+              <p>Lip-synced avatar video calls</p>
             </div>
             <div class="arch-a-svc arch-a-svc-coral">
               <div class="arch-zone">DELIVERY</div>
@@ -307,7 +324,7 @@ const SLIDES = [
           </div>
         </div>
       </div>`,
-    notes: "Native Android app talks to a Cloudflare Worker. Claude writes the emails, call scripts and debriefs; ElevenLabs clones the voice and transcribes the interview; Cloudflare Email delivers real look-alike emails.",
+    notes: "Native Android app talks to a Cloudflare Worker. DeepSeek researches the target organisation and writes on-brand phishing emails; ElevenLabs clones the voice and transcribes the interview; Anam turns a face photo into a lip-synced video call; Cloudflare Email delivers real look-alike emails.",
   },
   {
     dark: true,
@@ -567,7 +584,7 @@ async function pollScreens() {
       if (!res.ok) return;
       const data = await res.json();
       if (data.error) return;
-      phoneState.set(serial, observe(phoneState.get(serial) || {}, data));
+      phoneState.set(serial, observe(phoneState.get(serial) || {}, data, Date.now()));
     } catch {}
   }));
   slideEls[current]?.querySelectorAll(".phone-unit").forEach(renderPanel);
