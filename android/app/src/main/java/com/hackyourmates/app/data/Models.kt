@@ -189,11 +189,9 @@ data class LearnResponse(
     val securedCount: Int = 0,
     val totalCount: Int = 0,
     val shieldPercent: Int = 0,
-    val badgesCount: Int = 0,
     val nextModuleSlug: String? = null,
     val demoPath: List<LearningModule> = emptyList(),
     val chapters: List<LearningChapter> = emptyList(),
-    val badges: List<BadgeDto> = emptyList(),
     val activeGroupId: String? = null,
 )
 
@@ -268,15 +266,6 @@ data class CompleteLessonResponse(
     val xpAwarded: Int = 25,
     val totalXp: Int = 25,
     val unlockedModuleSlug: String? = "msn-02-hack-mates",
-)
-
-@Serializable
-data class BadgeDto(
-    val id: String = "",
-    val title: String = "",
-    val description: String = "",
-    val earned: Boolean = false,
-    val earnedAt: Long? = null,
 )
 
 @Serializable

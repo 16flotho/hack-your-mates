@@ -531,7 +531,7 @@ function parseMimeExtension(mimeType: string, filename: string): string {
 
 function buildInterviewQuestions(ownerName: string) {
   const q1 = `Hey! Why do you want to join ${ownerName}'s group?`;
-  const q2 = "Who contacts you that you'd trust without thinking twice?";
+  const q2 = "What is your role in the group?";
   return [
     {
       index: 0,
@@ -543,7 +543,7 @@ function buildInterviewQuestions(ownerName: string) {
     },
     {
       index: 1,
-      id: "trusted-senders",
+      id: "group-role",
       text: q2,
       optional: false,
       ttsUrl: `/api/tts?text=${encodeURIComponent(q2)}`,
@@ -2002,7 +2002,6 @@ app.get("/api/practice", async (c) => {
       members: [],
       attackLog: [],
       ranking: [],
-      badges: [],
       recommendedScenario: "university-account-reverification",
       canUseVoiceCall: false,
     });
@@ -2157,8 +2156,6 @@ app.get("/api/practice", async (c) => {
     ? safeJsonParse<InterviewContext | null>(latestInterview.context_json, null)
     : null;
 
-  const learnState = await buildUserLearnState(c.env.DB, auth.account.id);
-
   const receivingCount = members.filter((m) => m.exerciseConsent).length;
   const hasVoiceClone = Boolean(voiceClone && voiceClone.status === "ready");
   const avatarClone = await getLatestAvatarClone(c.env.DB, auth.account.id);
@@ -2240,7 +2237,6 @@ app.get("/api/practice", async (c) => {
       reportedAt: r.reported_at,
     })),
     ranking,
-    badges: learnState.badges,
   });
 });
 

@@ -93,7 +93,7 @@ The button reads **Continue**; both may be skipped. The voice interview still ru
 1. Screen with a large pulsing mic and live captions. The app speaks question 1 (TTS) and shows it as text.
 2. Questions (2–3, each ~10–20 s of answer):
    1. "Why do you want to join {owner}'s group?"
-   2. "Who contacts you that you'd trust without thinking twice?"
+   2. "What is your role in the group?"
    3. (optional) "Have you or your friends been targeted before?"
 3. Audio is recorded in the browser (`MediaRecorder`), uploaded per answer, and transcribed (speech-to-text).
 4. The transcript is sent to the LLM, which returns structured context:

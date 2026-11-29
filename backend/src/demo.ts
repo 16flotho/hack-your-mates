@@ -101,6 +101,7 @@ export async function ensureDemoSeeded(db: D1Database): Promise<{
     .bind(paulId, groupId, now, now)
     .run();
 
+  const friendIds: Record<string, string> = {};
   for (const friend of SIMULATED_FRIENDS) {
     await db
       .prepare(
@@ -116,6 +117,7 @@ export async function ensureDemoSeeded(db: D1Database): Promise<{
       .bind(friend.email)
       .first<{ id: string }>();
     const friendId = stored?.id ?? friend.id;
+    friendIds[friend.id] = friendId;
 
     await db
       .prepare(
@@ -127,8 +129,160 @@ export async function ensureDemoSeeded(db: D1Database): Promise<{
       .run();
   }
 
+  // Jonas (demo owner) has already worked through most of the training.
+  const DAY = 24 * 60 * 60 * 1000;
+  for (const [i, slug] of DEMO_OWNER_COMPLETED_LESSONS.entries()) {
+    await db
+      .prepare(
+        `INSERT INTO lesson_completions (account_id, lesson_slug, completed_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(account_id, lesson_slug) DO NOTHING`,
+      )
+      .bind(paulId, slug, now - (DEMO_OWNER_COMPLETED_LESSONS.length - i) * DAY)
+      .run();
+  }
+
+  await seedPracticeHistory(db, groupId, { "acc-paul": paulId, ...friendIds }, now);
+
   return { paulId, groupId };
 }
+
+// Past attacks in the Uni crew so the Practice tab (latest-attack graph, attack log,
+// ranking XP) starts with points instead of zeros. Ids start with "seed-"; a demo
+// reset deletes all exercises, so the history comes back with fresh timestamps.
+// [daysAgo, launcher, scenario, channels, { recipient: outcome }]; newest last.
+const PRACTICE_HISTORY: Array<
+  [number, string, keyof typeof SEED_SCENARIOS, string, Record<string, "clicked" | "reported">]
+> = [
+  [12.2, "sim-maya", "tuition-credit", "email", { "acc-paul": "reported", "sim-leo": "clicked", "sim-nina": "reported" }],
+  [9.1, "sim-leo", "university-account-reverification", "email", { "acc-paul": "clicked", "sim-maya": "reported" }],
+  [6.4, "sim-nina", "tuition-credit", "email,voice_call", { "acc-paul": "reported", "sim-maya": "clicked", "sim-leo": "reported" }],
+  [3.3, "sim-leo", "university-account-reverification", "email", { "acc-paul": "reported", "sim-nina": "clicked", "sim-maya": "reported" }],
+  [0.85, "acc-paul", "university-account-reverification", "email,voice_call", { "sim-maya": "clicked", "sim-leo": "reported", "sim-nina": "clicked" }],
+];
+
+const SEED_SCENARIOS = {
+  "university-account-reverification": {
+    fromName: "Northbridge University IT Services",
+    fromAddress: "it-support@northbridge-uni-verify.com",
+    subject: "Action required: re-verify your student account within 24h",
+    paragraphs: [
+      "Following the recent security incident, all student accounts must be re-verified.",
+      "Accounts that are not confirmed will lose access to email and course portals.",
+    ],
+    urgency: "Your access will be suspended in 24 hours.",
+    cta: "Verify my account",
+  },
+  "tuition-credit": {
+    fromName: "Student Finance Office",
+    fromAddress: "finance@northbridge-studentcredit.net",
+    subject: "You have a pending tuition credit of EUR 214.50",
+    paragraphs: [
+      "Our records show an overpayment on your semester contribution.",
+      "Confirm your bank details to receive the refund this week.",
+    ],
+    urgency: "Unclaimed credits expire on Friday.",
+    cta: "Claim my credit",
+  },
+};
+
+const SEED_NAMES: Record<string, string> = {
+  "acc-paul": DEMO_OWNER_NAME,
+  ...Object.fromEntries(SIMULATED_FRIENDS.map((f) => [f.id, f.name])),
+};
+
+async function seedPracticeHistory(
+  db: D1Database,
+  groupId: string,
+  ids: Record<string, string>,
+  now: number,
+): Promise<void> {
+  const existing = await db
+    .prepare("SELECT 1 AS found FROM exercises WHERE id LIKE 'seed-%' LIMIT 1")
+    .first<{ found: number }>();
+  if (existing) return;
+
+  const DAY = 24 * 60 * 60 * 1000;
+  const HOUR = 60 * 60 * 1000;
+  const statements: D1PreparedStatement[] = [];
+  PRACTICE_HISTORY.forEach(([daysAgo, launcher, scenario, channels, outcomes], i) => {
+    const created = Math.round(now - daysAgo * DAY);
+    const exerciseId = `seed-ex-${i + 1}`;
+    statements.push(
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO exercises (id, group_id, launcher_id, scenario, channels, is_test_run, created_at)
+           VALUES (?, ?, ?, ?, ?, 0, ?)`,
+        )
+        .bind(exerciseId, groupId, ids[launcher], scenario, channels, created),
+    );
+    const s = SEED_SCENARIOS[scenario];
+    Object.entries(outcomes).forEach(([recipient, outcome], j) => {
+      const reportCode = generateId().replace(/[^a-z0-9]/gi, "").slice(0, 6).toUpperCase();
+      const greeting = `Hi ${(SEED_NAMES[recipient] ?? "there").split(" ")[0]},`;
+      const body = {
+        fromName: s.fromName,
+        fromAddress: s.fromAddress,
+        subject: s.subject,
+        greeting,
+        paragraphs: s.paragraphs,
+        urgencyText: s.urgency,
+        ctaLabel: s.cta,
+        ctaTargetUrl: "",
+        reportCode,
+        regions: [
+          { id: "sender", label: "Sender", text: `${s.fromName} <${s.fromAddress}>`, kind: "sender", isRedFlag: true },
+          { id: "subject", label: "Subject", text: s.subject, kind: "subject", isRedFlag: false },
+          { id: "greeting", label: "Greeting", text: greeting, kind: "greeting", isRedFlag: false },
+          { id: "body", label: "Body", text: s.paragraphs.join(" "), kind: "body", isRedFlag: false },
+          { id: "urgency", label: "Deadline", text: s.urgency, kind: "urgency", isRedFlag: true },
+          { id: "link", label: "Button", text: s.cta, kind: "link", isRedFlag: true },
+        ],
+      };
+      const redFlags = [
+        { region: "sender", text: s.fromAddress, reason: "The domain is not the real university domain." },
+        { region: "urgency", text: s.urgency, reason: "Artificial deadlines push you to act before you think." },
+        { region: "link", text: s.cta, reason: "The button leads to a look-alike login page." },
+      ];
+      const at = Math.round(created + (1 + j * 2.5) * HOUR);
+      statements.push(
+        db
+          .prepare(
+            `INSERT OR IGNORE INTO exercise_messages (id, exercise_id, recipient_id, token, report_code, from_name, from_address, subject, body_json, red_flags_json, delivery_status, outcome, revealed_at, reported_at, found_flags_json)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .bind(
+            `seed-msg-${i + 1}-${j + 1}`,
+            exerciseId,
+            ids[recipient],
+            `seed${generateId()}`,
+            reportCode,
+            s.fromName,
+            s.fromAddress,
+            s.subject,
+            JSON.stringify(body),
+            JSON.stringify(redFlags),
+            recipient.startsWith("sim-") ? "simulated" : "sent",
+            outcome,
+            outcome === "clicked" ? at : null,
+            outcome === "reported" ? at : null,
+            outcome === "reported" ? JSON.stringify(["sender", "urgency"]) : "[]",
+          ),
+      );
+    });
+  });
+  await db.batch(statements);
+}
+
+const DEMO_OWNER_COMPLETED_LESSONS = [
+  "mod-01-spot-phishing",
+  "msn-02-hack-mates",
+  "text-message-tricks",
+  "phone-call-pressure",
+  "qr-code-traps",
+  "unique-passwords",
+  "two-factor",
+];
 
 export interface DemoResetReport {
   deletedAccounts: number;

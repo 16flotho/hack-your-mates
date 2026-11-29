@@ -73,7 +73,6 @@ import com.hackyourmates.app.ui.components.BookIcon
 import com.hackyourmates.app.ui.components.CheckIcon
 import com.hackyourmates.app.ui.components.ChevronIcon
 import com.hackyourmates.app.ui.components.DotGridBackground
-import com.hackyourmates.app.ui.components.HexBadge
 import com.hackyourmates.app.ui.components.LockIcon
 import com.hackyourmates.app.ui.components.MailIcon
 import com.hackyourmates.app.ui.components.OffsetShadowCard
@@ -342,7 +341,6 @@ private fun LearnTabContent(
     val xp = learn?.xp ?: 0
     val securedCount = learn?.securedCount ?: 0
     val totalCount = learn?.totalCount?.takeIf { it > 0 } ?: demoModules.size
-    val badgesCount = learn?.badgesCount ?: learn?.badges?.count { it.earned } ?: 0
     val shieldPercent = learn?.shieldPercent ?: if (totalCount > 0) (securedCount * 100) / totalCount else 0
 
     LaunchedEffect(uiState.justUnlockedMission) {
@@ -367,7 +365,7 @@ private fun LearnTabContent(
             SecurityButton(text = "Try again", onClick = onRetryLearn)
         }
 
-        // Stat strip: XP | SECURED | BADGES with dashed vertical dividers and 3dp Ink shadow
+        // Stat strip: XP | SECURED with dashed vertical dividers and 3dp Ink shadow
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -388,13 +386,6 @@ private fun LearnTabContent(
             StatStripCell(
                 label = "SECURED",
                 value = "$securedCount / $totalCount",
-                showSpark = false,
-                modifier = Modifier.weight(1f),
-            )
-            DashedVerticalDivider()
-            StatStripCell(
-                label = "BADGES",
-                value = badgesCount.toString(),
                 showSpark = false,
                 modifier = Modifier.weight(1f),
             )
@@ -462,42 +453,6 @@ private fun LearnTabContent(
             )
         }
 
-        // Badges card with HexBadges
-        val badges = learn?.badges.orEmpty()
-        if (badges.isNotEmpty()) {
-            OffsetShadowCard(borderColor = Line) {
-                Text(
-                    text = "BADGES",
-                    style = MonoTextStyles.Kicker,
-                    color = Teal,
-                )
-                Spacer(Modifier.height(10.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    badges.forEach { badge ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            HexBadge(earned = badge.earned)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = badge.title,
-                                    color = if (badge.earned) Navy else Muted,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 16.sp,
-                                )
-                                Text(
-                                    text = badge.description,
-                                    color = if (badge.earned) Teal else Muted,
-                                    fontWeight = if (badge.earned) FontWeight.Bold else FontWeight.Normal,
-                                    fontSize = 14.sp,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 

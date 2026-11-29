@@ -325,9 +325,25 @@ async function scrcpyAvailable() {
   return scrcpyVersion;
 }
 
-function startAudio(serial) {
+// The ringtone of the simulated call plays on the ring stream, which silent/vibrate
+// mode or a zero ring volume mutes before scrcpy can capture it, and the captured
+// level follows the phone's volume. So each time sound starts, put the phone into a
+// known state: ringer on, no Do Not Disturb, ring and media volume at maximum.
+// The phone's own speaker stays silent while scrcpy runs; the laptop sets the level.
+async function prepareDeviceAudio(serial) {
+  const script = [
+    "cmd audio set-ringer-mode NORMAL",
+    "cmd notification set_dnd off",
+    ...[2, 3].map((st) => `cmd audio set-volume ${st} $(cmd audio get-max-volume ${st} | grep -o '[0-9]*$')`),
+  ].join(" >/dev/null 2>&1; ");
+  try { await adb(["-s", serial, "shell", script], { timeout: 6000 }); } catch {}
+}
+
+async function startAudio(serial) {
   const entry = { child: null, state: "starting", error: null, stopping: false };
   audio.set(serial, entry);
+  await prepareDeviceAudio(serial);
+  if (audio.get(serial) !== entry || entry.stopping) return;
   const child = spawn(
     SCRCPY,
     ["-s", serial, "--no-video", "--no-control", "--no-window", "--require-audio", `--audio-buffer=${isWifi(serial) ? WIFI_AUDIO_BUFFER_MS : AUDIO_BUFFER_MS}`],
@@ -379,6 +395,10 @@ async function audioStatus() {
 }
 
 setInterval(() => {
+  // An open deck tab keeps the /api/reload stream connected. Chrome throttles timers
+  // in hidden tabs to once a minute, so the deck's 4 s sync can't be the only sign of
+  // life, or sound would cut out whenever the presenter switches away from the tab.
+  if (reloadClients.size) audioSyncAt = Date.now();
   if (audio.size && Date.now() - audioSyncAt > AUDIO_IDLE_MS) syncAudio([]);
 }, 5000).unref();
 

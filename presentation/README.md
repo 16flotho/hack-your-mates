@@ -60,7 +60,8 @@ Sound is on by default for both phones; untick **Play this phone's sound on this
 - While sound is forwarded, the phone's own speaker is silent, so there is no echo between the phone and the hall speakers.
 - Needs Android 11 or newer and an unlocked phone when the sound starts.
 - Emulators already play their sound through the Mac, so they don't need the switch.
-- If the deck tab is closed, the server stops the sound after 20 seconds. Stopping the server stops it too.
+- When sound starts, the server sets the phone's ringer to normal, turns Do Not Disturb off and puts ring and media volume to maximum. Otherwise a phone on silent or vibrate would swallow the ringtone of the simulated call before it reaches the laptop. Set the level on the laptop. The phones keep these settings after the talk.
+- Sound keeps playing while the deck tab is in the background (it stays tied to the tab's open connection, not to its timers, which Chrome slows down in hidden tabs). If the tab is closed, the server stops the sound after 20 seconds. Stopping the server stops it too.
 - Latency is about 60 ms on USB (`AUDIO_BUFFER_MS`) and 200 ms on Wi-Fi (`WIFI_AUDIO_BUFFER_MS`).
 
 ## How it works

@@ -88,7 +88,6 @@ class ModelsSerializationTest {
               "securedCount": 1,
               "totalCount": 2,
               "shieldPercent": 50,
-              "badgesCount": 1,
               "extraFutureField": "ignored",
               "demoPath": [
                 {

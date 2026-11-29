@@ -49,13 +49,6 @@ export interface ChapterDefinition {
   lessons: LessonDefinition[];
 }
 
-export interface BadgeStatus {
-  id: string;
-  name: string;
-  hint: string;
-  earned: boolean;
-}
-
 const DEMO_PATH_LESSONS: LessonDefinition[] = [
   {
     slug: "mod-01-spot-phishing",
@@ -501,46 +494,10 @@ export function buildLearnPayload(params: {
     };
   });
 
-  const badges = [
-    {
-      id: "first_module",
-      name: "First module",
-      title: "First module",
-      hint: "Complete MOD 01: Spot the phishing email",
-      description: "Complete MOD 01: Spot the phishing email",
-      earned: mod01Completed,
-    },
-    {
-      id: "first_spot",
-      name: "Careful eye",
-      title: "Careful eye",
-      hint: "Report a practice attack before clicking it",
-      description: "Report a practice attack before clicking it",
-      earned: params.spottingPoints > 0,
-    },
-    {
-      id: "first_launch",
-      name: "Practice host",
-      title: "Practice host",
-      hint: "Launch a practice attack with your group",
-      description: "Launch a practice attack with your group",
-      earned: params.hasLaunchedExercise || params.launcherPoints > 0,
-    },
-    {
-      id: "voice_ready",
-      name: "Voice ready",
-      title: "Voice ready",
-      hint: "Complete voice consent and clone setup",
-      description: "Complete voice consent and clone setup",
-      earned: params.hasVoiceClone,
-    },
-  ];
-
   const allLessonItems = [...demoPath.filter((l) => !l.isMission), ...chapters.flatMap((c) => c.modules)];
   const securedCount = allLessonItems.filter((l) => l.completed).length;
   const totalCount = allLessonItems.length;
   const shieldPercent = totalCount > 0 ? Math.round((securedCount / totalCount) * 100) : 0;
-  const badgesCount = badges.filter((b) => b.earned).length;
   const nextModule = demoPath.find((l) => !l.completed && !l.locked) ?? allLessonItems.find((l) => !l.completed && !l.locked);
   const totalXp = (params.spottingPoints + params.launcherPoints) * 10 + params.completedSlugs.size * 25;
 
@@ -550,7 +507,6 @@ export function buildLearnPayload(params: {
     securedCount,
     totalCount,
     shieldPercent,
-    badgesCount,
     nextModuleSlug: nextModule?.slug ?? null,
     spottingPoints: params.spottingPoints,
     launcherPoints: params.launcherPoints,
@@ -558,6 +514,5 @@ export function buildLearnPayload(params: {
     msn02Unlocked,
     demoPath,
     chapters,
-    badges,
   };
 }

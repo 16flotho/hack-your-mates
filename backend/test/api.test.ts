@@ -783,12 +783,9 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
     const learnAfter = (await mod01Complete.json()) as {
       mod01Completed: boolean;
       msn02Unlocked: boolean;
-      badges: Array<{ id: string; earned: boolean }>;
     };
     expect(learnAfter.mod01Completed).toBe(true);
     expect(learnAfter.msn02Unlocked).toBe(true);
-    expect(learnAfter.badges.find((b) => b.id === "first_module")?.earned).toBe(true);
-    expect(learnAfter.badges.find((b) => b.id === "voice_ready")?.earned).toBe(true);
 
     // 5. Flow 6: Launch exercise (Email + Voice Call)
     // Even if EMAIL.send throws in local dev, exercise & call still succeed!
@@ -1138,7 +1135,7 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
     expect(resetData.ok).toBe(true);
     expect(resetData.deletedAccounts).toBe(1);
     expect(resetData.deletedClones).toBe(1);
-    expect(resetData.deletedExercises).toBe(3);
+    expect(resetData.deletedExercises).toBe(8); // 3 from this run + 5 seeded history attacks
     expect(resetData.inviteCode).toBe("UNICREW");
     expect(deletedVoices).toContain("cloned-sam-voice-123");
     expect(kvStore.store.size).toBe(0);
@@ -1151,6 +1148,28 @@ describe("HackYourMates Cloudflare Worker Backend", () => {
       await req(env, "/api/invites/UNICREW")
     ).json()) as { memberCount: number };
     expect(inviteAfterReset.memberCount).toBe(4);
+
+    // The reset brings back the seeded attack history, so the ranking starts with points.
+    const jonasAfterReset = (await (
+      await req(env, "/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "jonashitter@gmail.com", password: "demo-jonas" }),
+      })
+    ).json()) as { token: string };
+    const practiceAfterReset = (await (
+      await req(env, "/api/practice", {}, jonasAfterReset.token)
+    ).json()) as {
+      attackLog: unknown[];
+      ranking: Array<{ name: string; xp: number }>;
+    };
+    expect(practiceAfterReset.attackLog).toHaveLength(14);
+    expect(Object.fromEntries(practiceAfterReset.ranking.map((r) => [r.name, r.xp]))).toEqual({
+      Jonas: 50,
+      "Leo Becker": 40,
+      "Maya Lind": 30,
+      "Nina Patel": 20,
+    });
   });
 
   it("restores only seeded accounts and the default group", async () => {

@@ -443,7 +443,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             InterviewQuestion(
                                 id = "q2",
                                 index = 1,
-                                text = "Who contacts you that you'd trust without thinking twice?",
+                                text = "What is your role in the group?",
                             ),
                         )
                     }

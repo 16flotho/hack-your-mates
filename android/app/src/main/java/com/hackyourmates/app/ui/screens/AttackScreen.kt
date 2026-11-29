@@ -5,9 +5,11 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -209,6 +211,11 @@ fun AttackScreen(
                 // 2. Scenario
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SectionHeader(title = "Bait")
+                    Text(
+                        text = "The bait will be generated using the context of TUM.",
+                        color = Muted,
+                        fontSize = 15.sp,
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         listOf(
                             "university-account-reverification" to "Account re-verify",
@@ -229,7 +236,7 @@ fun AttackScreen(
                 // 3. Channel
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SectionHeader(title = "Channel")
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(modifier = Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         ChoiceTile(
                             title = "Email",
                             selected = selectedChannel == "email" ||
@@ -238,7 +245,7 @@ fun AttackScreen(
                             enabled = true,
                             onClick = { selectedChannel = "email" },
                             icon = { tint -> MailIcon(tint = tint, size = 22.dp) },
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
                         )
                         ChoiceTile(
                             title = if (hasVoiceClone) "Email + your voice" else "Email + call",
@@ -246,26 +253,28 @@ fun AttackScreen(
                             enabled = canUseVoiceCall,
                             onClick = { if (canUseVoiceCall) selectedChannel = "voice_call" },
                             icon = { tint -> PhoneIcon(tint = tint, size = 22.dp) },
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
                         )
+                    }
+                    Row(modifier = Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         ChoiceTile(
                             title = "Email + video",
                             selected = selectedChannel == "video_call" && canUseVideoCall,
                             enabled = canUseVideoCall,
                             onClick = { if (canUseVideoCall) selectedChannel = "video_call" },
                             icon = { tint -> VideoIcon(tint = tint, size = 22.dp) },
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                        )
+                        ChoiceTile(
+                            title = "SMS",
+                            subtitle = "Coming soon",
+                            selected = false,
+                            enabled = false,
+                            onClick = {},
+                            icon = { tint -> PhoneIcon(tint = tint, size = 22.dp) },
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
                         )
                     }
-                    ChoiceTile(
-                        title = "SMS",
-                        subtitle = "Coming soon",
-                        selected = false,
-                        enabled = false,
-                        onClick = {},
-                        icon = { tint -> PhoneIcon(tint = tint, size = 22.dp) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
                 }
 
                 // Launch

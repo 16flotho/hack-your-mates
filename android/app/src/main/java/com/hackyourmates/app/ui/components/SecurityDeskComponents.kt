@@ -492,47 +492,6 @@ fun StatusPill(
 }
 
 @Composable
-fun HexBadge(
-    earned: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    Box(
-        modifier = modifier.size(width = 44.dp, height = 48.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            val hex = Path().apply {
-                moveTo(w * 0.5f, 0f)
-                lineTo(w, h * 0.25f)
-                lineTo(w, h * 0.75f)
-                lineTo(w * 0.5f, h)
-                lineTo(0f, h * 0.75f)
-                lineTo(0f, h * 0.25f)
-                close()
-            }
-            drawPath(
-                path = hex,
-                color = if (earned) Sun else Stone,
-            )
-            if (earned) {
-                drawPath(
-                    path = hex,
-                    color = Ink,
-                    style = Stroke(width = 1.8.dp.toPx()),
-                )
-            }
-        }
-        if (earned) {
-            ShieldIcon(tint = Ink, size = 20.dp, checked = true)
-        } else {
-            LockIcon(tint = Color(0xFF9AA6AA), size = 18.dp)
-        }
-    }
-}
-
-@Composable
 fun SecurityTextField(
     value: String,
     onValueChange: (String) -> Unit,
