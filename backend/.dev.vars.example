@@ -24,8 +24,6 @@ REPLICATE_AUDIO_FIELD=""
 # so it needs NO public backend (works on localhost). Create the avatar + voice
 # once with scripts/setup-anam.mjs, then put the ids here.
 ANAM_API_KEY=""
-ANAM_AVATAR_ID=""
-ANAM_VOICE_ID=""
 # Login email of the person ANAM_AVATAR_ID depicts (fallback avatar). Everyone else
 # gets their own Anam avatar made from their uploaded face photo.
 ANAM_OWNER_EMAIL=""
