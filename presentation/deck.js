@@ -54,7 +54,19 @@ const sea = `
     <svg class="wave w2" viewBox="0 0 2000 230" preserveAspectRatio="none"><path fill="#3AA6D8" d="M0 130 C 160 100 340 100 500 130 S 840 160 1000 130 S 1340 100 1500 130 S 1840 160 2000 130 V230 H0z"/></svg>
   </div>`;
 
-const hookLine = `<div class="hook-line" aria-hidden="true"><svg viewBox="0 0 90 820" fill="none"><path d="M45 0v740" stroke="#C4D4DA" stroke-width="3"/><path d="M45 740v40a18 18 0 1 1-36 0v-10" stroke="#F2B33D" stroke-width="7" stroke-linecap="round"/><path d="M9 770l-8 9" stroke="#F2B33D" stroke-width="7" stroke-linecap="round"/></svg></div>`;
+const hookLine = `
+  <div class="hook-line" aria-hidden="true">
+    <div class="hook-rig">
+      <div class="hook-bob">
+        <svg class="hook-svg" viewBox="0 0 90 1220" fill="none">
+          <path d="M45 0v1140" stroke="#C4D4DA" stroke-width="3"/>
+          <path d="M45 1140v40a18 18 0 1 1-36 0v-10" stroke="#F2B33D" stroke-width="7" stroke-linecap="round"/>
+          <path d="M9 1170l-8 9" stroke="#F2B33D" stroke-width="7" stroke-linecap="round"/>
+        </svg>
+        <div class="caught-fish">${fishSvg("#DD5A44", "#F2B33D")}</div>
+      </div>
+    </div>
+  </div>`;
 
 // ---- Slides -----------------------------------------------------------------
 // `phones` on demo slides lists roles (A/B); which device plays which role is set in the D drawer.
@@ -78,45 +90,101 @@ const SLIDES = [
   },
   {
     html: () => `
-      <div class="split">
-        <div>
-          <div class="kicker"><span class="dot"></span>The problem</div>
-          <h2>Your data leaked.<br>Your friends' voices are <span class="hl-coral">next.</span></h2>
-          <p class="lede">Scammers already have names, emails and phone numbers. Generative AI adds the last missing piece: a voice you trust without thinking.</p>
+      <div class="problem-slide compact">
+        <div class="problem-head">
+          <h2>Our universities just leaked the bait.</h2>
         </div>
-        <div class="stack">
-          <div class="threat"><div class="icon-tile navy">${I.lock}</div><div><div class="when">Week 0</div><b>University data leak: every student's contact details online</b></div></div>
-          <div class="threat"><div class="icon-tile sun">${I.mail}</div><div><div class="when">Week 1</div><b>First fake “re-verify your account” emails arrive</b></div></div>
-          <div class="threat next"><div class="icon-tile coral">${I.call}</div><div><div class="when">Next</div><b>A call from a friend: “did you get that uni email too?”</b></div></div>
+        <div class="breach-ledger">
+          <div class="breach-col">
+            <div class="breach-head"><span class="breach-uni">TU München</span></div>
+            <div class="breach-stat">~60k</div>
+            <div class="breach-unit">student &amp; staff records</div>
+            <!-- <p class="breach-desc">myTUM logins &amp; addresses</p> -->
+          </div>
+          <div class="breach-col">
+            <div class="breach-head"><span class="breach-uni">LMU München</span></div>
+            <div class="breach-stat">~600k</div>
+            <div class="breach-unit">student &amp; alumni records</div>
+            <!-- <p class="breach-desc">Names, addresses, IBANs</p> -->
+          </div>
+          <div class="breach-col">
+            <div class="breach-head"><span class="breach-uni">CampusNet</span></div>
+            <div class="breach-stat">~1.1M</div>
+            <div class="breach-unit">records across 22 unis</div>
+            <!-- <p class="breach-desc">Address records exposed</p> -->
+          </div>
+        </div>
+        <div class="problem-takeaway">
+          <span class="takeaway-arrow">→</span>
+          <span>Phishing emails stop looking fake when they already know you.</span>
         </div>
       </div>`,
-    notes: "Leaked data makes the whole friend group an easy target. The only training that sticks is training with the people you trust, in a safe, consented space.",
+    notes: "This isn't hypothetical. In 2026 alone, LMU (~600k), TUM (~60k), and 1.1 million students across 22 German universities in the CampusNet leak had their real details exposed — plus Leipzig, Halle, Tübingen, and HSZ-BW. Fake emails don't look fake when they know your real name, address, and IBAN.",
   },
   {
     html: () => `
-      <div class="kicker"><span class="dot"></span>The idea</div>
-      <h2>Train against the real thing — <span class="hl-teal">with your mates.</span></h2>
-      <div class="grid-3">
-        <div class="card teal-shadow">
-          <div class="mod"><span>MOD 01</span><span class="pill teal">Learn</span></div>
-          <div style="margin-top:26px" class="icon-tile teal">${I.book}</div>
-          <h3>Learn in two minutes</h3>
-          <p>A voice interview builds a personal plan. Short modules turn “Secured”.</p>
+      <div class="problem-slide compact">
+        <div class="problem-head">
+          <h2>Parents &amp; grandparents are already the target.</h2>
         </div>
-        <div class="card coral-shadow">
-          <div class="mod"><span>MSN 02</span><span class="pill coral">Attack</span></div>
-          <div style="margin-top:26px" class="icon-tile coral">${I.target}</div>
-          <h3>Hack your mates</h3>
-          <p>Launch a tailored phishing email plus a call in <em>your</em> cloned voice.</p>
+        <div class="breach-ledger">
+          <div class="breach-col">
+            <div class="breach-head"><span class="breach-uni">Phone scams<a class="fn-ref" href="https://www.bka.de/DE/AktuelleInformationen/StatistikenLagebilder/PolizeilicheKriminalstatistik/pks_node.html" target="_blank" rel="noopener">1</a></span></div>
+            <div class="breach-stat">€98M+</div>
+            <div class="breach-unit">lost per year in Germany</div>
+            <!-- <p class="breach-desc">Enkeltrick &amp; fake police calls</p> -->
+          </div>
+          <div class="breach-col">
+            <div class="breach-head"><span class="breach-uni">AI fakes<a class="fn-ref" href="https://www.bitkom.org/Presse/Presseinformation" target="_blank" rel="noopener">2</a></span></div>
+            <div class="breach-stat">9%</div>
+            <div class="breach-unit">of Germans fooled / year</div>
+            <!-- <p class="breach-desc">Voice, video &amp; photo (up 3×)</p> -->
+          </div>
+          <div class="breach-col">
+            <div class="breach-head"><span class="breach-uni">Reported cases<a class="fn-ref" href="https://www.bka.de/DE/AktuelleInformationen/StatistikenLagebilder/PolizeilicheKriminalstatistik/pks_node.html" target="_blank" rel="noopener">1</a></span></div>
+            <div class="breach-stat">9,400+</div>
+            <div class="breach-unit">police cases per year</div>
+            <!-- <p class="breach-desc">Shock calls &amp; fake officers</p> -->
+          </div>
         </div>
-        <div class="card sun-shadow">
-          <div class="mod"><span>DEBRIEF</span><span class="pill sun">Reflect</span></div>
-          <div style="margin-top:26px" class="icon-tile sun">${I.shield}</div>
-          <h3>Learn from the bait</h3>
-          <p>Whoever bites finds the red flags in the exact email that fooled them.</p>
+        <div class="problem-takeaway">
+          <span class="takeaway-arrow">→</span>
+          <span>AI voice cloning already removes the last giveaway: it sounds like you.</span>
+        </div>
+        <div class="slide-footnotes">
+          <a href="https://www.bka.de/DE/AktuelleInformationen/StatistikenLagebilder/PolizeilicheKriminalstatistik/pks_node.html" target="_blank" rel="noopener"><sup>1</sup> BKA · Polizeiliche Kriminalstatistik (PKS)</a>
+          <span>·</span>
+          <a href="https://www.bitkom.org/Presse/Presseinformation" target="_blank" rel="noopener"><sup>2</sup> Bitkom · Cybercrime &amp; Deepfake Study</a>
         </div>
       </div>`,
-    notes: "Three steps: learn, attack your friends, debrief. Everything is opt-in and stays inside the group.",
+    notes: "And it doesn't stop with students. In Germany, Enkeltrick, shock calls and fake police calls already cause nearly 100 million euros in damage every year — mostly hitting seniors. According to Bitkom, AI deepfake scam victims tripled in a single year (3% to 9%). All it takes is a few seconds of audio to clone a relative's voice.",
+  },
+  {
+    html: () => `
+      <div class="orbit-stage pal-paper">
+        <svg class="orbit-svg" viewBox="0 0 1920 1080" fill="none" aria-hidden="true">
+          <circle cx="260" cy="780" r="430" stroke="#23806F" stroke-opacity="0.42" stroke-width="2"/>
+          <circle cx="260" cy="780" r="630" stroke="#23806F" stroke-opacity="0.30" stroke-width="1.75" stroke-dasharray="14 10"/>
+          <circle cx="260" cy="780" r="850" stroke="#23806F" stroke-opacity="0.32" stroke-width="2.5" stroke-dasharray="1 13" stroke-linecap="round"/>
+        </svg>
+        <div class="c1-head">
+          <h2>Use the scammers' exact playbook.</h2>
+          <p class="orbit-sub">Inside your own circle.</p>
+        </div>
+        <div class="ring-item" style="left:568px;top:480px">
+          <span class="node-dot">1</span>
+          <span class="ring-label">Private groups with custom context</span>
+        </div>
+        <div class="ring-item" style="left:880px;top:670px">
+          <span class="node-dot">2</span>
+          <span class="ring-label">Everybody consents on sign-up</span>
+        </div>
+        <div class="ring-item" style="left:1106px;top:860px">
+          <span class="node-dot">3</span>
+          <span class="ring-label">Interactive debriefs when you bite</span>
+        </div>
+      </div>`,
+    notes: "Our solution: use the scammers' exact playbook inside your own circle. 1: Create private groups with custom context for your uni crew or family. 2: Everybody installs the app and consents on sign-up. 3: When someone bites, they get an interactive debrief on the exact red flags.",
   },
   {
     // Live demo: both phones as big as possible, nothing else on the slide.
@@ -127,52 +195,96 @@ const SLIDES = [
   },
   {
     html: () => `
-      <div class="kicker"><span class="dot"></span>Under the hood</div>
-      <h2>Native Android, serverless backend, real AI.</h2>
-      <div class="arch">
-        <div class="card">
-          <div class="icon-tile teal">${I.phone}</div>
-          <h3>Android app</h3>
-          <p>Kotlin + Jetpack Compose. Deep links for invites and exercise links, in-app practice calls.</p>
-        </div>
-        <div class="arrow"><span>HTTPS</span></div>
-        <div class="card coral-shadow">
-          <div class="icon-tile coral">${I.cloud}</div>
-          <h3>Cloudflare Worker</h3>
-          <p>Hono REST API on fish.unexcellent.com.</p>
-          <div class="chips"><span class="pill navy">D1</span><span class="pill navy">KV audio cache</span><span class="pill navy">Email Service</span></div>
-        </div>
-        <div class="arrow"><span>APIs</span></div>
-        <div class="services">
-          <div class="card"><div class="icon-tile sun">${I.spark}</div><div><h3>Claude Haiku</h3><p>Tailored emails, call scripts, debriefs</p></div></div>
-          <div class="card"><div class="icon-tile teal">${I.wave}</div><div><h3>ElevenLabs</h3><p>Voice clone, TTS, Scribe speech-to-text</p></div></div>
-          <div class="card"><div class="icon-tile navy">${I.mail}</div><div><h3>Real email delivery</h3><p>Look-alike “Northbridge University IT”</p></div></div>
+      <div class="arch-paper arch-a">
+        <h2>Native Android, serverless backend, real AI.</h2>
+        <div class="arch-a-stage">
+          <svg class="arch-a-svg" viewBox="0 0 1696 620" fill="none" aria-hidden="true">
+            <!-- Android -> Worker -->
+            <line x1="440" y1="310" x2="616" y2="310" stroke="#23806f" stroke-width="2.5"/>
+            <circle cx="440" cy="310" r="6" fill="#f5f6f4" stroke="#23806f" stroke-width="2.5"/>
+            <polygon points="616,310 604,303 604,317" fill="#23806f"/>
+
+            <!-- Worker -> 3 services (clean orthogonal fan-out) -->
+            <path d="M 1036 310 H 1126 M 1126 112 V 508 M 1126 112 H 1200 M 1126 310 H 1200 M 1126 508 H 1200" stroke="rgba(24, 48, 61, 0.32)" stroke-width="2.2"/>
+            <circle cx="1036" cy="310" r="6" fill="#f5f6f4" stroke="#23806f" stroke-width="2.5"/>
+            <circle cx="1200" cy="112" r="5" fill="#23806f"/>
+            <circle cx="1200" cy="310" r="5" fill="#23806f"/>
+            <circle cx="1200" cy="508" r="5" fill="#dd5a44"/>
+          </svg>
+
+          <div class="arch-a-node arch-a-client">
+            <div class="arch-zone">CLIENT</div>
+            <h3>Android app</h3>
+            <p>Kotlin</p>
+          </div>
+
+          <div class="arch-a-node arch-a-edge">
+            <div class="arch-zone">EDGE BACKEND</div>
+            <h3>Cloudflare Worker</h3>
+            <p>Hono, D1 &amp; KV cache</p>
+          </div>
+
+          <div class="arch-a-services">
+            <div class="arch-a-svc">
+              <div class="arch-zone">LLM</div>
+              <h3>Claude Haiku</h3>
+              <p>Emails, call scripts &amp; debriefs</p>
+            </div>
+            <div class="arch-a-svc">
+              <div class="arch-zone">VOICE AI</div>
+              <h3>ElevenLabs</h3>
+              <p>Voice clone, TTS &amp; Scribe</p>
+            </div>
+            <div class="arch-a-svc arch-a-svc-coral">
+              <div class="arch-zone">DELIVERY</div>
+              <h3>Cloudflare Email</h3>
+              <p>Look-alike university mail</p>
+            </div>
+          </div>
         </div>
       </div>`,
-    notes: "Native Android app talks to a Cloudflare Worker. Claude writes the emails, call scripts and debriefs; ElevenLabs clones the voice and transcribes the interview.",
-  },
-  {
-    html: () => `
-      <div class="kicker"><span class="dot"></span>Safe by design</div>
-      <h2>Same tools as scammers. <span class="hl-teal">Opposite rules.</span></h2>
-      <div class="grid-3" style="grid-template-columns:repeat(4,1fr);gap:36px">
-        <div class="card"><div class="icon-tile teal">${I.check}</div><h3>Double opt-in</h3><p>Receiving attacks and cloning your voice are separate toggles, off by default.</p></div>
-        <div class="card"><div class="icon-tile navy">${I.users}</div><h3>Group only</h3><p>Only consenting friends in your group can target you or use your voice.</p></div>
-        <div class="card"><div class="icon-tile coral">${I.trash}</div><h3>Delete anytime</h3><p>One tap removes your voice clone, at the provider too.</p></div>
-        <div class="card"><div class="icon-tile sun">${I.lock}</div><h3>No credentials</h3><p>The “Log in” link never asks for a password. It opens the debrief.</p></div>
-      </div>`,
-    notes: "Everything is consented, scoped to the group, and reversible. We never collect credentials.",
+    notes: "Native Android app talks to a Cloudflare Worker. Claude writes the emails, call scripts and debriefs; ElevenLabs clones the voice and transcribes the interview; Cloudflare Email delivers real look-alike emails.",
   },
   {
     dark: true,
+    bare: true,
     html: () => `
-      <div class="closing" style="height:100%">
-        <div class="kicker"><span class="dot"></span>HackYourMates</div>
-        <h2>The first time you meet this attack, it should be <span class="hl-sun">a game</span> — not a loss.</h2>
-        <div class="url">${I.hook.replace("<svg", '<svg width="34" height="34"')} fish.unexcellent.com</div>
+      <div class="closing-sea">
+        <div class="closing-brand">${I.logo}<span>HackYourMates</span></div>
+        <h2>Meet the scam as a game,<br>not as a loss.</h2>
       </div>
       ${sea}`,
-    notes: "Scammers already use leaked data and cloned voices. We use the same tools, with consent, inside your own friend group, so the first time you meet this attack, it's a game, not a loss.",
+    notes: "Scammers already use leaked data and cloned voices. We use the same tools, with consent, inside your own friend group, so the first time you meet this attack, it's a game, not a loss. (Hit right arrow for the Safe by design backup slide during Q&A.)",
+  },
+  {
+    backup: true,
+    html: () => `
+      <div class="safe-paper safe-7c">
+        <h2>Same tools as scammers. Opposite rules.</h2>
+        <div class="guard-ledger">
+          <div class="guard-row">
+            <span class="guard-idx">1</span>
+            <span class="guard-title">Double opt-in</span>
+            <span class="guard-desc">Attacks and voice cloning are separate toggles, off by default.</span>
+          </div>
+          <div class="guard-row">
+            <span class="guard-idx">2</span>
+            <span class="guard-title">Group only</span>
+            <span class="guard-desc">Only consenting friends in your circle can target you.</span>
+          </div>
+          <div class="guard-row">
+            <span class="guard-idx guard-idx-coral">3</span>
+            <span class="guard-title">Delete anytime</span>
+            <span class="guard-desc">One tap wipes your voice clone, at ElevenLabs too.</span>
+          </div>
+          <div class="guard-row">
+            <span class="guard-idx">4</span>
+            <span class="guard-title">Zero credentials</span>
+            <span class="guard-desc">Trap links never ask for passwords, only open the debrief.</span>
+          </div>
+        </div>
+      </div>`,
+    notes: "Backup slide for Q&A: Everything is consented, scoped to the group, reversible at ElevenLabs, and never collects credentials.",
   },
 ];
 
@@ -394,17 +506,59 @@ async function pollScreens() {
 
 // ---- Navigation ----------------------------------------------------------------
 let current = 0;
+let catchTimer = null;
+let catchResetTimer = null;
+const CATCH_MS = 1850;
 
-function go(n) {
-  current = Math.max(0, Math.min(SLIDES.length - 1, n));
+function clearCatch(keepClass = false) {
+  if (catchTimer) { clearTimeout(catchTimer); catchTimer = null; }
+  if (catchResetTimer) { clearTimeout(catchResetTimer); catchResetTimer = null; }
+  if (!keepClass) slideEls[0]?.classList.remove("catching");
+}
+
+function go(n, { animate = false } = {}) {
+  const target = Math.max(0, Math.min(SLIDES.length - 1, n));
+  if (catchTimer) {
+    // Second key press skips straight to the target slide instead of stalling.
+    clearCatch(target !== 0);
+  } else if (
+    animate &&
+    current === 0 &&
+    target === 1 &&
+    !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  ) {
+    clearCatch();
+    const first = slideEls[0];
+    if (first) {
+      void first.offsetWidth;
+      first.classList.add("catching");
+      catchTimer = setTimeout(() => {
+        catchTimer = null;
+        go(1);
+        catchResetTimer = setTimeout(() => {
+          catchResetTimer = null;
+          first.classList.remove("catching");
+        }, 380);
+      }, CATCH_MS);
+      return;
+    }
+  } else if (target === 0) {
+    clearCatch();
+  }
+
+  current = target;
   slideEls.forEach((el, i) => {
     el.classList.toggle("active", i === current);
     el.classList.toggle("before", i < current);
   });
   stage.classList.toggle("on-dark", !!SLIDES[current].dark);
   stage.classList.toggle("bare", !!SLIDES[current].bare);
-  document.getElementById("counter").textContent = `${String(current + 1).padStart(2, "0")} / ${String(SLIDES.length).padStart(2, "0")}`;
-  document.getElementById("progress").style.width = `${((current + 1) / SLIDES.length) * 100}%`;
+  const mainCount = SLIDES.filter((s) => !s.backup).length;
+  const isBackup = !!SLIDES[current].backup;
+  document.getElementById("counter").textContent = isBackup
+    ? "BACKUP"
+    : `${String(current + 1).padStart(2, "0")} / ${String(mainCount).padStart(2, "0")}`;
+  document.getElementById("progress").style.width = `${(Math.min(current + 1, mainCount) / mainCount) * 100}%`;
   document.getElementById("notes").innerHTML = `<b>SPEAKER NOTES · ${current + 1}</b>${SLIDES[current].notes || ""}`;
   history.replaceState(null, "", `#${current + 1}`);
   mountPhones();
@@ -413,7 +567,7 @@ function go(n) {
 document.addEventListener("keydown", (e) => {
   if (e.target.closest?.("input, select, textarea")) return;
   const k = e.key;
-  if (["ArrowRight", "ArrowDown", "PageDown", " ", "Enter"].includes(k)) { e.preventDefault(); go(current + 1); }
+  if (["ArrowRight", "ArrowDown", "PageDown", " ", "Enter"].includes(k)) { e.preventDefault(); go(current + 1, { animate: true }); }
   else if (["ArrowLeft", "ArrowUp", "PageUp", "Backspace"].includes(k)) { e.preventDefault(); go(current - 1); }
   else if (k === "Home") go(0);
   else if (k === "End") go(SLIDES.length - 1);
