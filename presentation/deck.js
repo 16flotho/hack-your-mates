@@ -54,7 +54,19 @@ const sea = `
     <svg class="wave w2" viewBox="0 0 2000 230" preserveAspectRatio="none"><path fill="#3AA6D8" d="M0 130 C 160 100 340 100 500 130 S 840 160 1000 130 S 1340 100 1500 130 S 1840 160 2000 130 V230 H0z"/></svg>
   </div>`;
 
-const hookLine = `<div class="hook-line" aria-hidden="true"><svg viewBox="0 0 90 820" fill="none"><path d="M45 0v740" stroke="#C4D4DA" stroke-width="3"/><path d="M45 740v40a18 18 0 1 1-36 0v-10" stroke="#F2B33D" stroke-width="7" stroke-linecap="round"/><path d="M9 770l-8 9" stroke="#F2B33D" stroke-width="7" stroke-linecap="round"/></svg></div>`;
+const hookLine = `
+  <div class="hook-line" aria-hidden="true">
+    <div class="hook-rig">
+      <div class="hook-bob">
+        <svg class="hook-svg" viewBox="0 0 90 1220" fill="none">
+          <path d="M45 0v1140" stroke="#C4D4DA" stroke-width="3"/>
+          <path d="M45 1140v40a18 18 0 1 1-36 0v-10" stroke="#F2B33D" stroke-width="7" stroke-linecap="round"/>
+          <path d="M9 1170l-8 9" stroke="#F2B33D" stroke-width="7" stroke-linecap="round"/>
+        </svg>
+        <div class="caught-fish">${fishSvg("#DD5A44", "#F2B33D")}</div>
+      </div>
+    </div>
+  </div>`;
 
 // ---- Slides -----------------------------------------------------------------
 // `phones` on demo slides lists roles (A/B); which device plays which role is set in the D drawer.
@@ -494,9 +506,47 @@ async function pollScreens() {
 
 // ---- Navigation ----------------------------------------------------------------
 let current = 0;
+let catchTimer = null;
+let catchResetTimer = null;
+const CATCH_MS = 1850;
 
-function go(n) {
-  current = Math.max(0, Math.min(SLIDES.length - 1, n));
+function clearCatch(keepClass = false) {
+  if (catchTimer) { clearTimeout(catchTimer); catchTimer = null; }
+  if (catchResetTimer) { clearTimeout(catchResetTimer); catchResetTimer = null; }
+  if (!keepClass) slideEls[0]?.classList.remove("catching");
+}
+
+function go(n, { animate = false } = {}) {
+  const target = Math.max(0, Math.min(SLIDES.length - 1, n));
+  if (catchTimer) {
+    // Second key press skips straight to the target slide instead of stalling.
+    clearCatch(target !== 0);
+  } else if (
+    animate &&
+    current === 0 &&
+    target === 1 &&
+    !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  ) {
+    clearCatch();
+    const first = slideEls[0];
+    if (first) {
+      void first.offsetWidth;
+      first.classList.add("catching");
+      catchTimer = setTimeout(() => {
+        catchTimer = null;
+        go(1);
+        catchResetTimer = setTimeout(() => {
+          catchResetTimer = null;
+          first.classList.remove("catching");
+        }, 380);
+      }, CATCH_MS);
+      return;
+    }
+  } else if (target === 0) {
+    clearCatch();
+  }
+
+  current = target;
   slideEls.forEach((el, i) => {
     el.classList.toggle("active", i === current);
     el.classList.toggle("before", i < current);
@@ -517,7 +567,7 @@ function go(n) {
 document.addEventListener("keydown", (e) => {
   if (e.target.closest?.("input, select, textarea")) return;
   const k = e.key;
-  if (["ArrowRight", "ArrowDown", "PageDown", " ", "Enter"].includes(k)) { e.preventDefault(); go(current + 1); }
+  if (["ArrowRight", "ArrowDown", "PageDown", " ", "Enter"].includes(k)) { e.preventDefault(); go(current + 1, { animate: true }); }
   else if (["ArrowLeft", "ArrowUp", "PageUp", "Backspace"].includes(k)) { e.preventDefault(); go(current - 1); }
   else if (k === "Home") go(0);
   else if (k === "End") go(SLIDES.length - 1);
